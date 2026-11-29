@@ -33,7 +33,20 @@ class T(unittest.TestCase):
         q = core.make_quote(db, "경우상사", "A", 40000, "자재관리", rate_override=7)
         self.assertTrue(q["changed"])
         self.assertEqual(db.execute("select count(*) from quote_history where margin_changed=1").fetchone()[0], 1)
-    def test_usd_pending(self):
-        with self.assertRaises(NotImplementedError): core.usd_to_cost_krw(1, 1400, "FCL")
+    def test_excel_rmb(self):  # 엑셀 단가계산식 시트 값과 일치
+        r = core.rmb_route(17250, 200, 200, 1.11)
+        self.assertAlmostEqual(r["ex_vat"], 23347.5); self.assertAlmostEqual(r["inc_vat"], 27550.05)
+        r = core.rmb_route(73000, 200, 200, 1.11)
+        self.assertAlmostEqual(r["ex_vat"], 85230.0); self.assertAlmostEqual(r["inc_vat"], 100571.4)
+        r = core.rmb_route(108302, 200, 200, 1.11, pound=True)
+        self.assertAlmostEqual(r["ex_vat"], 58729.26608, 4)
+        r = core.rmb_route(29350, 200, 200, 1.09)
+        self.assertAlmostEqual(r["ex_vat"], 36191.5)
+    def test_excel_usd(self):
+        r = core.usd_route(11.5, 1350, 1.1, "HY")
+        self.assertAlmostEqual(r["ex_vat"], 22519.5); self.assertAlmostEqual(r["inc_vat"], 24351.45)
+        r = core.usd_route(12.3, 1350, 1.1, "FCL")
+        self.assertAlmostEqual(r["ex_vat"], 19593.9); self.assertAlmostEqual(r["inc_vat"], 21553.29)
+        with self.assertRaises(ValueError): core.usd_route(1, 1, 1.1, "XX")
 
 unittest.main()

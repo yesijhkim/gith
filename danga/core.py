@@ -62,7 +62,8 @@ CREATE TABLE IF NOT EXISTS quote_history(
   cost_krw REAL NOT NULL, cost_source TEXT NOT NULL, source_date TEXT,
   currency TEXT DEFAULT 'KRW', fx_rate REAL, usd_mode TEXT,
   margin_rate REAL NOT NULL, margin_changed INTEGER NOT NULL DEFAULT 0,
-  vat_included INTEGER NOT NULL DEFAULT 0, price INTEGER NOT NULL, note TEXT);
+  vat_included INTEGER NOT NULL DEFAULT 0, price INTEGER NOT NULL, note TEXT,
+  old_fx REAL, route TEXT);
 """
 
 
@@ -87,14 +88,36 @@ def fx_on(db, currency, date):
     return r[0]
 
 
-# ---------------- 달러 단가 (FCL / HY 수식은 엑셀 확인 후 등록) ----------------
-USD_FORMULAS = {}  # {"FCL": lambda usd, fx: ..., "HY": lambda usd, fx: ...}
+# ---------------- 엑셀 '단가계산식' 시트의 계산식 (그대로 이식) ----------------
+FREIGHT_KG = 4200      # 운송료(KG당) - HY/중국경로에만 가산 (FCL은 가산 안 함)
+RMB_VAT = 1.18         # 위안 경로 부가세포함 배율(엑셀 J열 =I*1.18)
+USD_UPLIFT = 1.18      # 달러 단가에 곱하는 계수(엑셀 C10/C14)
+LB_PER_KG = 2.2046     # 파운드 단가 -> kg 환산
 
 
-def usd_to_cost_krw(usd, fx, mode):
-    if mode not in USD_FORMULAS:
-        raise NotImplementedError(f"달러 '{mode}' 계산식이 아직 등록되지 않았습니다 (엑셀 확인 필요).")
-    return USD_FORMULAS[mode](usd, fx)
+def rmb_route(cost_krw, old_fx, new_fx, margin_mult, freight=FREIGHT_KG, pound=False):
+    """위안 경로. cost_krw=찾은 매입가(원), old_fx=기존적용환율, new_fx=변경환율.
+    엑셀: D=B/C, F=E*D (파운드는 /2.2046), I=F*G+H, J=I*1.18"""
+    rmb = cost_krw / old_fx
+    now = new_fx * rmb
+    if pound:
+        now /= LB_PER_KG
+    ex_vat = now * margin_mult + freight
+    return {"rmb": rmb, "cost_now": now, "ex_vat": ex_vat, "inc_vat": ex_vat * RMB_VAT}
+
+
+def usd_route(usd, fx, margin_mult, mode, uplift=USD_UPLIFT):
+    """달러 경로. mode='HY' 또는 'FCL'.
+    엑셀: D=B*C, F14=E*D (=부가세 포함액으로 취급)
+      HY : 별도 = F/1.1*G+4200 , 포함 = F*G+4200
+      FCL: 별도 = F/1.1*G      , 포함 = F*G   (운송료 없음)"""
+    if mode not in ("HY", "FCL"):
+        raise ValueError("달러 구분은 HY 또는 FCL 이어야 합니다.")
+    usd_up = usd * uplift
+    f = fx * usd_up
+    fr = FREIGHT_KG if mode == "HY" else 0
+    return {"usd_uplifted": usd_up, "cost_now": f,
+            "ex_vat": f / 1.1 * margin_mult + fr, "inc_vat": f * margin_mult + fr}
 
 
 def make_quote(db, customer, product, cost_krw, cost_source, source_date=None, manager=None,
