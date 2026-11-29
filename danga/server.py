@@ -2,7 +2,7 @@
 import json, os, sys, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
-import core
+import core, kakao
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB = core.connect(os.path.join(HERE, "danga.db"))
@@ -29,6 +29,13 @@ class H(BaseHTTPRequestHandler):
                 old = [x["customer"] for x in DB.execute("SELECT DISTINCT customer FROM quote_history")]
                 return self._send({"customers": sorted(set(custs + old)), "vat_default": r["vat_default"],
                                    "freight": r["freight_kg"], "uplift": r["usd_uplift"], "managers": r["managers"]})
+            if u.path == "/api/candidates":
+                fr = float(q["freight"]) if q.get("freight") else None
+                return self._send(kakao.candidates(DB, q.get("product", ""), core.load_rules(), fr))
+            if u.path == "/api/pref":
+                return self._send({"vat_mode": kakao.last_vat_pref(DB, q.get("customer", ""))})
+            if u.path == "/api/product_info":
+                return self._send(kakao.product_info(DB, q.get("product", "")))
             if u.path == "/api/manager":
                 return self._send({"manager": core.manager_of(DB, q.get("product", ""))})
             if u.path == "/api/settings":
@@ -55,6 +62,10 @@ class H(BaseHTTPRequestHandler):
                 return self._send(core.calculate(data))
             if self.path == "/api/save":
                 return self._send(core.save_quote(DB, data["p"], data["meta"]))
+            if self.path == "/api/import_kakao":   # 카톡 내보내기 txt 내용 -> 거래처별 과거 매출단가
+                rules = core.load_rules()
+                return self._send(kakao.import_chat(DB, data["text"], data["customer"].strip(),
+                                                    rules.get("kakao_our_senders") or None))
             if self.path == "/api/settings":   # 부가세/운송료/가산계수 기본값 변경
                 r = core.load_rules()
                 for k in ("RMB", "PUND", "USD_LCL", "USD_FCL"):
