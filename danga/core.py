@@ -22,6 +22,9 @@ DEFAULTS_DIR = HERE            # 공유폴더에 처음 만들 때 복사해 쓰
 def data_dir():
     """DANGA_DATA 환경변수(테스트/임시) > 기본 공유폴더. 연결이 안 되면 오류를 낸다(로컬에 몰래 저장하지 않음)."""
     d = os.environ.get("DANGA_DATA") or DEFAULT_DATA_DIR
+    if d.startswith("\\\\") and os.name != "nt":      # 윈도우가 아닌 곳에서 \\서버\공유 경로는 로컬 폴더로 오인된다
+        raise RuntimeError(f"윈도우 공유 경로({d})는 윈도우에서만 쓸 수 있습니다.\n"
+                           "다른 환경에서는 공유폴더를 마운트한 뒤 그 경로를 DANGA_DATA 환경변수로 지정하세요.")
     try:
         os.makedirs(d, exist_ok=True)
         if not os.access(d, os.W_OK):

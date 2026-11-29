@@ -64,6 +64,12 @@ class T(unittest.TestCase):
         d = core.data_dir()                                   # 설정 파일이 데이터 폴더에 만들어진다
         core.load_rules(); self.assertTrue(os.path.exists(os.path.join(d, "margin_rules.json")))
         old = os.environ["DANGA_DATA"]
+        os.environ["DANGA_DATA"] = r"\\100.97.191.7\home\AI업무\단가"   # 리눅스에서 UNC 경로: 로컬 폴더로 만들면 안 됨
+        try:
+            with self.assertRaises(RuntimeError): core.data_dir()
+            self.assertFalse(os.path.exists(os.environ["DANGA_DATA"]))
+        finally:
+            os.environ["DANGA_DATA"] = old
         os.environ["DANGA_DATA"] = "/proc/없는/공유폴더"          # 연결 불가 -> 로컬로 몰래 저장하지 않고 오류
         try:
             with self.assertRaises(RuntimeError): core.data_dir()
