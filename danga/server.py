@@ -63,9 +63,7 @@ class H(BaseHTTPRequestHandler):
             if self.path == "/api/save":
                 return self._send(core.save_quote(DB, data["p"], data["meta"]))
             if self.path == "/api/import_kakao":   # 카톡 내보내기 txt 내용 -> 거래처별 과거 매출단가
-                rules = core.load_rules()
-                return self._send(kakao.import_chat(DB, data["text"], data["customer"].strip(),
-                                                    rules.get("kakao_our_senders") or None))
+                return self._send(kakao.import_chat(DB, data["text"], data["customer"].strip()))
             if self.path == "/api/settings":   # 부가세/운송료/가산계수 기본값 변경
                 r = core.load_rules()
                 for k in ("RMB", "PUND", "USD_LCL", "USD_FCL"):

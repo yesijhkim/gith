@@ -141,15 +141,12 @@ def split_blocks(body):
     return blocks
 
 
-def extract_quotes(text, customer, our_senders=None):
+def extract_quotes(text, customer):
+    """채팅방 내용 전체에서 단가 문장을 찾는다. (방에는 우리만 보내므로 보낸 사람은 구분하지 않음)
+    '원' 금액과 별도/포함 표시가 같이 있어야 단가로 인정한다."""
     res = []
     for m in parse_chat(text):
-        if our_senders and m["sender"] not in our_senders:
-            continue
-        body = m["body"]
-        if not our_senders and not (re.search(r"감사합니다", body) or body.count("\n") >= 2):
-            continue                                  # 보낸 사람 지정이 없으면 양식 모양(감사합니다/여러 줄)만 인정
-        for b in split_blocks(body):
+        for b in split_blocks(m["body"]):
             q = parse_block(b)
             if q:
                 q.update(customer=customer, msg_dt=m["dt"].isoformat(timespec="minutes"), sender=m["sender"],
@@ -158,10 +155,10 @@ def extract_quotes(text, customer, our_senders=None):
     return res
 
 
-def import_chat(db, text, customer, our_senders=None):
+def import_chat(db, text, customer):
     db.executescript(SCHEMA)
     n_new = 0
-    qs = extract_quotes(text, customer, our_senders)
+    qs = extract_quotes(text, customer)
     for q in qs:
         rid = hashlib.sha1("|".join(map(str, (customer, q["msg_dt"], q["our_name"], q["cust_name"], q["price_ex"],
                                               q["price_inc"]))).encode()).hexdigest()
@@ -258,6 +255,6 @@ def format_quote(cust_name, our_name, mix, unit, price_ex, price_inc, vat_mode, 
     elif vat_mode == "inc":
         p = f"{unit}/ {price_inc:,}원 부가세 포함 입니다."
     else:
-        p = f"{unit}/ {price_ex:,}원 부가세 별도, {price_inc:,}원 부가세 포함 입니다."
+        p = f"{unit}/ {price_ex:,}원 부가세 별도\n{price_inc:,}원 부가세 포함 입니다."   # 두 줄
     lines = [cust_name, our_name, mix, p, qdate, "감사합니다."]
     return "\n".join(l for l in lines if l)

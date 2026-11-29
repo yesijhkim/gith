@@ -37,7 +37,9 @@ class T(unittest.TestCase):
     def test_calculate_matches_excel(self):
         c = lambda **k: core.calculate(k)
         r = c(route="RMB", customer="우정섬유", cost_krw=17250, old_fx=200, new_fx=200)
-        self.assertEqual((r["price_ex"], r["price_inc"]), (23348, 27550))   # 23347.5 -> 반올림
+        self.assertEqual((r["price_ex"], r["vat_pct"], r["price_inc"]), (23348, 10, 25682))   # 기본 부가세 10%
+        r = c(route="RMB", customer="우정섬유", cost_krw=17250, old_fx=200, new_fx=200, vat_pct=18)
+        self.assertEqual((r["price_ex"], r["price_inc"]), (23348, 27550))   # 엑셀 값(18%): 23347.5 -> 반올림
         r = c(route="USD_LCL", customer="아무업체", usd=11.5, new_fx=1350)
         self.assertEqual((r["price_ex"], r["price_inc"]), (22520, 24351))
         r = c(route="USD_FCL", customer="아무업체", usd=12.3, new_fx=1350)

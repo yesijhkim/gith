@@ -20,8 +20,8 @@
   },
   "price_round_unit": 1,
   "vat_default": {
-    "RMB": 18.0,
-    "PUND": 18.0,
+    "RMB": 10.0,
+    "PUND": 10.0,
     "USD_LCL": 10.0,
     "USD_FCL": 10.0
   },
@@ -44,6 +44,5 @@
       "room": "M.J"
     }
   ],
-  "kakao_our_senders": [],
   "kakao_base_exclude": []
 }

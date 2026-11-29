@@ -16,7 +16,8 @@ button{cursor:pointer;background:var(--acc);color:#fff;border:0;font-weight:600}
 th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}.scroll{overflow-x:auto}
 #err{color:var(--warn);min-height:20px}.row{display:flex;gap:8px;align-items:end}
 </style></head><body><main>
-<h1>매출단가 산정</h1>
+<div class="row" style="margin-bottom:10px"><h1 style="margin:0;flex:1">매출단가 산정</h1>
+ <div style="width:210px"><label>내부용 · 부가세 구분</label><select id="topVat"><option value="10">부가세 10% (기본)</option><option value="18">부가세 18%</option></select></div></div>
 <div class="card"><h2>1. 상품 · 거래처</h2><div class="grid">
  <div><label>거래처</label><input id="customer" list="custs" placeholder="예: 경우상사"></div>
  <div><label>우리 품명</label><input id="product"></div>
@@ -54,7 +55,7 @@ th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;white-
  <label style="margin-top:10px">거래처 전달 문구 (양식은 받은 뒤 맞춥니다)</label><textarea id="out" rows="5"></textarea>
 </div>
 
-<div class="card"><h2>카톡 매출단가 가져오기 <span class="hint">— 거래처 채팅방 내보내기(txt) 파일. 같은 파일을 또 넣어도 중복되지 않습니다</span></h2>
+<div class="card"><h2>카톡 매출단가 가져오기 <span class="hint">— 임시 수동 입력용입니다. 기존 프로그램이 저장한 카톡 데이터에 연결하면 이 칸은 쓰지 않습니다</span></h2>
  <div class="grid"><div><label>거래처(채팅방 이름)</label><input id="k_cust" list="custs"></div>
  <div><label>내보내기 파일</label><input id="k_file" type="file" accept=".txt,.csv"></div>
  <div><label>&nbsp;</label><button onclick="importKakao()">가져오기</button></div></div>
@@ -109,7 +110,7 @@ async function lookupMgr(){const p=$('product').value.trim();if(!p)return;const 
  $('manager').value=r.manager||'';$('mgrHint').textContent=r.manager?'(상품표에서 자동)':'(미지정 · 선택하면 저장됨)'}
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function fmtOut(r){const u=$('unit').value,m=$('vat_mode').value,ex=r.price_ex.toLocaleString(),inc=r.price_inc.toLocaleString();
- const p=m=='ex'?`${u}/ ${ex}원 부가세 별도 입니다.`:m=='inc'?`${u}/ ${inc}원 부가세 포함 입니다.`:`${u}/ ${ex}원 부가세 별도, ${inc}원 부가세 포함 입니다.`;
+ const p=m=='ex'?`${u}/ ${ex}원 부가세 별도 입니다.`:m=='inc'?`${u}/ ${inc}원 부가세 포함 입니다.`:`${u}/ ${ex}원 부가세 별도\n${inc}원 부가세 포함 입니다.`;
  return [$('cust_name').value,$('product').value,$('mix').value,p,$('qdate').value,'감사합니다.'].filter(x=>x).join('\n')}
 async function importKakao(){const f=$('k_file').files[0],c=$('k_cust').value.trim();if(!f||!c){$('k_res').textContent='거래처와 파일을 선택하세요';return}
  const text=await f.text();const r=await api('/api/import_kakao',{customer:c,text});
@@ -139,6 +140,8 @@ async function hist(by){const q=new URLSearchParams();if(by=='customer')q.set('c
  $('ht').innerHTML='<tr><th>일시</th><th>거래처</th><th>상품</th><th>담당</th><th>경로</th><th>마진</th><th>기존환율</th><th>변경환율</th><th>부가세</th><th>별도</th><th>포함</th><th>출처</th></tr>'+
  rows.map(r=>`<tr><td>${r.created_at.slice(0,10)}</td><td>${esc(r.customer)}</td><td>${esc(r.product)}</td><td>${mname(r.manager)}</td><td>${rt[r.route]}</td><td>${r.margin_rate}%${r.margin_changed?' ⚠기본'+r.default_margin+'%':''}</td><td>${r.old_fx??''}</td><td>${r.new_fx}</td><td>${r.vat_pct}%</td><td>${r.price_ex.toLocaleString()}</td><td>${r.price_inc.toLocaleString()}</td><td>${esc(r.cost_source)}</td></tr>`).join('')}
 $('vatSel').onchange=()=>{vatTouched=true;if($('vatSel').value!='x')$('vat_pct').value=$('vatSel').value;sched()};
+$('topVat').addEventListener('change',async()=>{const v=$('topVat').value;await api('/api/settings',{vat_default:{RMB:v,PUND:v,USD_LCL:v,USD_FCL:v}});
+ const q=await api('/api/rules');VD=q.vat_default;['s_rmb','s_lcl','s_fcl'].forEach(i=>$(i).value=v);vatTouched=false;$('vat_pct').value='';setVatDefault();sched()});
 $('product').addEventListener('change',onProduct);$('cust_name').addEventListener('change',loadCands);$('customer').addEventListener('change',onCustomer);
 ['unit','vat_mode','qdate','cust_name','mix','product'].forEach(i=>$(i).addEventListener('input',sched));
 $('route').onchange=()=>{vatTouched=false;$('vat_pct').value='';setVatDefault();sched()};
@@ -146,6 +149,6 @@ function setVatDefault(){const d=vatDef();$('vat_pct').placeholder=d;$('vatSel')
 ['customer','cost_krw','usd','old_fx','new_fx','usd_uplift','margin_pct','vat_pct','freight'].forEach(i=>$(i).addEventListener('input',()=>{if(i=='vat_pct')$('vatSel').value='x';sched()}));
 (async()=>{const r=await api('/api/rules');$('custs').innerHTML=r.customers.map(c=>`<option>${c}</option>`).join('');
  MG=r.managers;VD=r.vat_default;$('manager').innerHTML='<option value="">(선택)</option>'+MG.map(m=>`<option value="${m.code}">${m.name} (${m.code} · ${m.room})</option>`).join('');
- $('s_rmb').value=VD.RMB;$('s_lcl').value=VD.USD_LCL;$('s_fcl').value=VD.USD_FCL;
+ $('topVat').value=String(VD.RMB);$('s_rmb').value=VD.RMB;$('s_lcl').value=VD.USD_LCL;$('s_fcl').value=VD.USD_FCL;
  $('s_frt').value=r.freight;$('s_up').value=r.uplift;$('freight').placeholder=r.freight;$('usd_uplift').placeholder=r.uplift;$('fxd').value=new Date().toISOString().slice(0,10);$('qdate').value=$('fxd').value;setVatDefault();layout();fxList()})();
 </script></body></html>
