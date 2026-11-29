@@ -17,10 +17,13 @@
 - `BOT_DB` (또는 `bot_db`): 텔레그램 저장 DB — `chats.role='price'` 인 단가방의 `messages`
 - 둘 중 하나가 연결되지 않아도 화면에 경고만 띄우고 나머지로 계속 동작한다.
 - 이 프로그램은 카톡/텔레그램을 **수집하거나 보내지 않는다** (기존 프로그램이 수집, getUpdates 사용 안 함).
+- 위챗: `wechat_collect.py` 를 위챗이 켜진 윈도우 컴퓨터에서 작업 스케줄러로 1시간마다 실행 → 공유폴더 `wechat.db`.
+  1단계 wxauto 로 글자 직접 읽기, 안 되면 2단계 화면 캡처 + 기존 OCR 프로그램(`ocr_cmd`). 읽기만 하고 보내지 않는다.
+  `danga_local.json` 에 `wechat_rooms`(방 전체 이름), `ocr_cmd` 지정. 패키지: `pip install wxauto pillow pyautogui pyperclip`
 - 시험 자료(가짜): `python tools/make_test_data.py <폴더>` → `test_kakao.db`, `test_bot.db`
 
 ## 저장소에 두지 않는 것
 거래처 이름, 거래처별 마진율, 상품 목록, 내부 서버 경로는 이 저장소에 올리지 않는다.
 
 ## 테스트
-`python3 test_core.py && python3 test_kakao.py && python3 test_sources.py` (임시 폴더와 예시 설정을 사용하므로 공유폴더를 건드리지 않는다)
+`python3 test_core.py && python3 test_kakao.py && python3 test_sources.py && python3 test_wechat.py` (임시 폴더와 예시 설정을 사용하므로 공유폴더를 건드리지 않는다)

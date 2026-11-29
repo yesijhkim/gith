@@ -6,7 +6,7 @@
 후보는 항상 출처를 달고, 최신 날짜 순으로 돌려준다.
 """
 import json, os, pathlib, re, sqlite3
-import core, kakao
+import core, kakao, wechat
 
 
 def setting(key):
@@ -132,6 +132,15 @@ def candidates(product, rules, freight=None):
             rows += kakao_candidates(product, rules, freight, kdb, names)
         if bdb:
             rows += bot_candidates(product, bdb, names)
+        wp = core.data_path("wechat.db")              # 위챗 수집분(wechat_collect.py 가 공유폴더에 저장)
+        if os.path.exists(wp):
+            wdb = open_ro(wp)
+            try:
+                rows += wechat.candidates(wdb, names)
+            finally:
+                wdb.close()
+        else:
+            warns.append("위챗 자료 없음: HDAON 컴퓨터에서 wechat_collect.py 가 아직 실행되지 않음")
     finally:
         for d in (kdb, bdb):
             if d: d.close()

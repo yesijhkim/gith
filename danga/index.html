@@ -109,13 +109,23 @@ function fmtOut(r){const u=$('unit').value,m=$('vat_mode').value,ex=r.price_ex.t
 async function loadCands(){const p=$('product').value.trim()||$('cust_name').value.trim();if(!p){return}
  const d=await api('/api/candidates?product='+encodeURIComponent(p));if(d.error){$('candMsg').textContent=d.error;return}
  const rows=d.rows;window.CANDS=rows;
- $('candMsg').innerHTML=(rows.length?'맨 위가 가장 최근입니다. 출처를 확인하세요. 카톡 매출은 보낸 거래처 마진으로 매입원가를 역산한 값, 텔레그램 단가방은 매입 단가입니다.':'이 상품의 단가 이력이 없습니다. 매입가를 직접 입력하세요.')+d.warnings.map(w=>`<br><span class="tag">⚠ ${esc(w)}</span>`).join('');
+ $('candMsg').innerHTML=(rows.length?'맨 위가 가장 최근입니다. 출처를 확인하세요. 카톡 매출은 보낸 거래처 마진으로 역산한 매입원가, 텔레그램 단가방·위챗은 매입 단가입니다.':'이 상품의 단가 이력이 없습니다. 매입가를 직접 입력하세요.')+d.warnings.map(w=>`<br><span class="tag">⚠ ${esc(w)}</span>`).join('');
  $('ct').innerHTML=rows.length?'<tr><th>출처</th><th>일시</th><th>거래처</th><th>품명 · 혼용률</th><th>단가</th><th>역산 마진</th><th>매입원가</th><th></th></tr>'+
- rows.map((r,i)=>`<tr><td>${esc(r.source)}</td><td>${esc(r.ts)}${i==0?' ★최신':''}</td><td>${esc(r.customer)}</td><td>${esc(r.product)} ${esc(r.comp)}</td><td>${esc(r.detail)}</td><td>${r.margin_used==null?'-':r.margin_used+'%'}${r.ambiguous?' ⚠불확실':''}</td><td>${Math.round(r.cost_krw).toLocaleString()}</td><td><button class="sec" onclick="useCand(${i})">이 원가로</button></td></tr>`).join(''):''}
-async function useCand(i){const c=window.CANDS[i];$('route').value='RMB';layout();$('cost_krw').value=Math.round(c.cost_krw);
- $('cost_source').value=c.source=='텔레그램 단가방'?'텔레그램':'카톡(과거 매출)';$('source_date').value=c.date;
+ rows.map((r,i)=>`<tr><td>${esc(r.source)}</td><td>${esc(r.ts)}${i==0?' ★최신':''}</td><td>${esc(r.customer)}</td><td>${esc(r.product)} ${esc(r.comp)}</td><td>${esc(r.detail)}</td><td>${r.margin_used==null?'-':r.margin_used+'%'}${r.ambiguous?' ⚠불확실':''}</td><td>${r.cost_krw==null?'-':Math.round(r.cost_krw).toLocaleString()}</td><td><button class="sec" onclick="useCand(${i})">이 원가로</button></td></tr>`).join(''):''}
+async function nowFx(cur){const f=await api(`/api/fx?currency=${cur}&date=${new Date().toISOString().slice(0,10)}`);
+ if(f.rate)$('new_fx').value=f.rate;else $('err').textContent=`${cur} 현재 환율이 지정돼 있지 않습니다. 환율 변경창에서 지정하세요.`}
+async function useCand(i){const c=window.CANDS[i];
+ $('cost_source').value=c.source=='텔레그램 단가방'?'텔레그램':c.source=='위챗'?'위챗':'카톡(과거 매출)';$('source_date').value=c.date;
  if(c.product&&!$('product').value)$('product').value=c.product;if(c.comp&&!$('mix').value)$('mix').value=c.comp;
- if(c.old_fx){$('old_fx').value=c.old_fx}else{const f=await api(`/api/fx?currency=CNY&date=${c.date}`);$('old_fx').value=f.rate??$('new_fx').value}
+ if(c.manager)$('manager').value=c.manager;
+ if(c.usd!=null){$('route').value=c.usd_mode=='LCL'?'USD_LCL':'USD_FCL';layout();$('usd').value=c.usd;
+  if(!c.usd_mode)$('err').textContent='위챗 달러 단가: FCL/LCL 표시가 없어 FCL로 두었습니다. 계산 경로에서 확인하세요.';
+  await nowFx('USD')}
+ else{$('route').value='RMB';layout();await nowFx('CNY');
+  if(c.rmb!=null){const f=await api(`/api/fx?currency=CNY&date=${c.date}`);
+   if(f.rate){$('old_fx').value=f.rate;$('cost_krw').value=Math.round(c.rmb*f.rate)}else{$('err').textContent='그 날짜의 위안 환율이 없어 원화로 바꾸지 못했습니다. 환율 변경창에서 지정하세요.'}}
+  else{$('cost_krw').value=Math.round(c.cost_krw);
+   if(c.old_fx){$('old_fx').value=c.old_fx}else{const f=await api(`/api/fx?currency=CNY&date=${c.date}`);$('old_fx').value=f.rate??$('new_fx').value}}}
  setVatDefault();sched()}
 async function onProduct(){lookupMgr();loadCands()}
 async function onCustomer(){const c=$('customer').value.trim();if(!c)return;const r=await api('/api/pref?customer='+encodeURIComponent(c));

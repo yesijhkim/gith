@@ -26,7 +26,7 @@ class T(unittest.TestCase):
         self.assertIsNone(sources.parse_price_post(""))                          # 글 없는 항목(사진)
     def test_merge_latest_first_with_sources(self):
         r = sources.candidates("abc123", R)
-        self.assertEqual(r["warnings"], [])
+        self.assertEqual([w for w in r["warnings"] if not w.startswith("위챗")], [])   # 위챗 수집 전 경고만 허용
         rows = r["rows"]
         self.assertEqual([x["ts"] for x in rows], sorted([x["ts"] for x in rows], reverse=True))   # 최신 순
         self.assertEqual({x["source"] for x in rows}, {"카톡 매출", "텔레그램 단가방"})             # 출처 구분
