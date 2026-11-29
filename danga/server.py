@@ -1,8 +1,9 @@
-"""단가 화면 서버. 실행: python3 server.py  -> http://localhost:8765  (표준 라이브러리만 사용)"""
+"""단가 화면 서버. 실행: python3 server.py [포트]  -> http://localhost:8765  (표준 라이브러리만 사용)
+DANGA_HOST 로 접속 주소 변경(기본 127.0.0.1=이 컴퓨터만). 로그인 기능이 아직 없으므로 사내망에 열기 전에 반드시 접근 제한을 붙일 것."""
 import json, os, sys, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
-import core, kakao
+import core, sources
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 try:
@@ -35,11 +36,9 @@ class H(BaseHTTPRequestHandler):
                                    "freight": r["freight_kg"], "uplift": r["usd_uplift"], "managers": r["managers"]})
             if u.path == "/api/candidates":
                 fr = float(q["freight"]) if q.get("freight") else None
-                return self._send(kakao.candidates(DB, q.get("product", ""), core.load_rules(), fr))
+                return self._send(sources.candidates(q.get("product", ""), core.load_rules(), fr))
             if u.path == "/api/pref":
-                return self._send({"vat_mode": kakao.last_vat_pref(DB, q.get("customer", ""))})
-            if u.path == "/api/product_info":
-                return self._send(kakao.product_info(DB, q.get("product", "")))
+                return self._send({"vat_mode": sources.last_vat_pref(q.get("customer", ""))})
             if u.path == "/api/manager":
                 return self._send({"manager": core.manager_of(DB, q.get("product", ""))})
             if u.path == "/api/settings":
@@ -88,4 +87,4 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
     print(f"데이터 폴더: {core.data_dir()}\nhttp://localhost:{port}")
-    HTTPServer(("127.0.0.1", port), H).serve_forever()
+    HTTPServer((os.environ.get("DANGA_HOST", "127.0.0.1"), port), H).serve_forever()

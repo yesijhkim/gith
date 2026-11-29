@@ -107,17 +107,17 @@ function fmtOut(r){const u=$('unit').value,m=$('vat_mode').value,ex=r.price_ex.t
  const p=m=='ex'?`${u}/ ${ex}원 부가세 별도 입니다.`:m=='inc'?`${u}/ ${inc}원 부가세 포함 입니다.`:`${u}/ ${ex}원 부가세 별도\n${inc}원 부가세 포함 입니다.`;
  return [$('cust_name').value,$('product').value,$('mix').value,p,$('qdate').value,'감사합니다.'].filter(x=>x).join('\n')}
 async function loadCands(){const p=$('product').value.trim()||$('cust_name').value.trim();if(!p){return}
- const rows=await api('/api/candidates?product='+encodeURIComponent(p));
- $('candMsg').textContent=rows.length?'맨 위가 가장 최근입니다. 카톡 매출은 보낸 거래처의 마진으로 매입원가를 역산한 값입니다.':'이 상품의 카톡 매출 이력이 없습니다. (자재관리·텔레그램·위챗 가져오기는 다음 단계) 매입가를 직접 입력하세요.';
- window.CANDS=rows;
- $('ct').innerHTML=rows.length?'<tr><th>출처</th><th>날짜</th><th>거래처</th><th>준 단가(별도/포함)</th><th>역산 마진</th><th>역산 매입원가</th><th></th></tr>'+
- rows.map((r,i)=>`<tr><td>${esc(r.source)}</td><td>${esc(r.date)}${i==0?' ★최신':''}</td><td>${esc(r.customer)}</td><td>${r.given_ex?r.given_ex.toLocaleString():'-'} / ${r.given_inc?r.given_inc.toLocaleString():'-'} (${r.unit})</td><td>${r.margin_used}%${r.ambiguous?' ⚠불확실':''}</td><td>${Math.round(r.cost_krw).toLocaleString()}</td><td><button class="sec" onclick="useCand(${i})">이 원가로</button></td></tr>`).join(''):''}
+ const d=await api('/api/candidates?product='+encodeURIComponent(p));if(d.error){$('candMsg').textContent=d.error;return}
+ const rows=d.rows;window.CANDS=rows;
+ $('candMsg').innerHTML=(rows.length?'맨 위가 가장 최근입니다. 출처를 확인하세요. 카톡 매출은 보낸 거래처 마진으로 매입원가를 역산한 값, 텔레그램 단가방은 매입 단가입니다.':'이 상품의 단가 이력이 없습니다. 매입가를 직접 입력하세요.')+d.warnings.map(w=>`<br><span class="tag">⚠ ${esc(w)}</span>`).join('');
+ $('ct').innerHTML=rows.length?'<tr><th>출처</th><th>일시</th><th>거래처</th><th>품명 · 혼용률</th><th>단가</th><th>역산 마진</th><th>매입원가</th><th></th></tr>'+
+ rows.map((r,i)=>`<tr><td>${esc(r.source)}</td><td>${esc(r.ts)}${i==0?' ★최신':''}</td><td>${esc(r.customer)}</td><td>${esc(r.product)} ${esc(r.comp)}</td><td>${esc(r.detail)}</td><td>${r.margin_used==null?'-':r.margin_used+'%'}${r.ambiguous?' ⚠불확실':''}</td><td>${Math.round(r.cost_krw).toLocaleString()}</td><td><button class="sec" onclick="useCand(${i})">이 원가로</button></td></tr>`).join(''):''}
 async function useCand(i){const c=window.CANDS[i];$('route').value='RMB';layout();$('cost_krw').value=Math.round(c.cost_krw);
- $('cost_source').value='카톡(과거 매출)';$('source_date').value=c.date;if(c.our_name)$('product').value=c.our_name;
- if(c.cust_name&&!$('cust_name').value)$('cust_name').value=c.cust_name;if(c.mix&&!$('mix').value)$('mix').value=c.mix;if(c.unit)$('unit').value=c.unit;
- const f=await api(`/api/fx?currency=CNY&date=${c.date}`);$('old_fx').value=f.rate??$('new_fx').value;setVatDefault();sched()}
-async function onProduct(){lookupMgr();loadCands();const p=$('product').value.trim();if(!p)return;
- const r=await api('/api/product_info?product='+encodeURIComponent(p));if(r.mix&&!$('mix').value)$('mix').value=r.mix}
+ $('cost_source').value=c.source=='텔레그램 단가방'?'텔레그램':'카톡(과거 매출)';$('source_date').value=c.date;
+ if(c.product&&!$('product').value)$('product').value=c.product;if(c.comp&&!$('mix').value)$('mix').value=c.comp;
+ if(c.old_fx){$('old_fx').value=c.old_fx}else{const f=await api(`/api/fx?currency=CNY&date=${c.date}`);$('old_fx').value=f.rate??$('new_fx').value}
+ setVatDefault();sched()}
+async function onProduct(){lookupMgr();loadCands()}
 async function onCustomer(){const c=$('customer').value.trim();if(!c)return;const r=await api('/api/pref?customer='+encodeURIComponent(c));
  if(r.vat_mode){$('vat_mode').value=r.vat_mode;$('prefHint').textContent='(이 거래처 지난 표기)'}else $('prefHint').textContent='';sched()}
 function copyTxt(){$('out').select();document.execCommand('copy')}

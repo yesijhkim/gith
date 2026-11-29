@@ -12,8 +12,15 @@
 - 선택: 공유폴더의 `te_products.csv`(product,manager) 가 있으면 상품-담당자 표로 읽는다.
 - 같은 DB를 **두 곳에서 동시에 열지 않는다**(공유폴더의 SQLite는 동시 쓰기에 약함).
 
+## 읽는 자료 (읽기 전용, 설정값으로 지정)
+- `KAKAO_DB` (또는 danga_local.json 의 `kakao_db`): 카톡 수집 DB — `our_replies`(우리가 알려준 단가), `item_map`(사종↔품명)
+- `BOT_DB` (또는 `bot_db`): 텔레그램 저장 DB — `chats.role='price'` 인 단가방의 `messages`
+- 둘 중 하나가 연결되지 않아도 화면에 경고만 띄우고 나머지로 계속 동작한다.
+- 이 프로그램은 카톡/텔레그램을 **수집하거나 보내지 않는다** (기존 프로그램이 수집, getUpdates 사용 안 함).
+- 시험 자료(가짜): `python tools/make_test_data.py <폴더>` → `test_kakao.db`, `test_bot.db`
+
 ## 저장소에 두지 않는 것
 거래처 이름, 거래처별 마진율, 상품 목록, 내부 서버 경로는 이 저장소에 올리지 않는다.
 
 ## 테스트
-`python3 test_core.py && python3 test_kakao.py` (임시 폴더와 예시 설정을 사용하므로 공유폴더를 건드리지 않는다)
+`python3 test_core.py && python3 test_kakao.py && python3 test_sources.py` (임시 폴더와 예시 설정을 사용하므로 공유폴더를 건드리지 않는다)
