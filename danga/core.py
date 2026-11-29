@@ -15,22 +15,28 @@ from decimal import Decimal, ROUND_HALF_UP
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 # ---- 데이터 저장 위치 (규정: 모든 데이터는 회사 공유폴더에 저장해서 집/회사에서 이어서 쓴다) ----
-DEFAULT_DATA_DIR = r"\\100.97.191.7\home\AI업무\단가"
-DEFAULTS_DIR = HERE            # 공유폴더에 처음 만들 때 복사해 쓰는 기본 설정/상품표(저장소에 포함)
+# 경로는 저장소에 적지 않는다. DANGA_DATA 환경변수 또는 danga_local.json({"data_dir": "..."}; 저장소에서 제외됨)로 지정.
+LOCAL_CFG = os.path.join(HERE, "danga_local.json")
 
 
 def data_dir():
-    """DANGA_DATA 환경변수(테스트/임시) > 기본 공유폴더. 연결이 안 되면 오류를 낸다(로컬에 몰래 저장하지 않음)."""
-    d = os.environ.get("DANGA_DATA") or DEFAULT_DATA_DIR
+    """데이터 폴더. 지정이 없거나 연결이 안 되면 오류를 낸다(내 컴퓨터에 몰래 저장하지 않음)."""
+    d = os.environ.get("DANGA_DATA")
+    if not d and os.path.exists(LOCAL_CFG):
+        with open(LOCAL_CFG, encoding="utf-8") as f:
+            d = json.load(f).get("data_dir")
+    if not d:
+        raise RuntimeError("데이터 폴더가 지정되지 않았습니다.\n"
+                           "server.py 옆에 danga_local.json 파일을 만들고 {\"data_dir\": \"공유폴더 경로\"} 를 적으세요.")
     if d.startswith("\\\\") and os.name != "nt":      # 윈도우가 아닌 곳에서 \\서버\공유 경로는 로컬 폴더로 오인된다
-        raise RuntimeError(f"윈도우 공유 경로({d})는 윈도우에서만 쓸 수 있습니다.\n"
+        raise RuntimeError("윈도우 공유 경로는 윈도우에서만 쓸 수 있습니다.\n"
                            "다른 환경에서는 공유폴더를 마운트한 뒤 그 경로를 DANGA_DATA 환경변수로 지정하세요.")
     try:
         os.makedirs(d, exist_ok=True)
         if not os.access(d, os.W_OK):
             raise OSError("쓰기 권한 없음")
     except OSError as e:
-        raise RuntimeError(f"데이터 폴더에 연결할 수 없습니다: {d}\n공유폴더(AI업무)가 연결돼 있는지 확인한 뒤 다시 실행하세요. ({e})")
+        raise RuntimeError(f"데이터 폴더에 연결할 수 없습니다: {d}\n공유폴더가 연결돼 있는지 확인한 뒤 다시 실행하세요. ({e})")
     return d
 
 
@@ -39,11 +45,12 @@ def data_path(name):
 
 
 def rules_path():
-    """설정 파일은 공유폴더에 둔다. 없으면 기본값을 복사해서 만든다."""
+    """마진 규칙은 공유폴더의 margin_rules.json 에서만 읽는다. (거래처별 마진은 저장소에 두지 않음)
+    없으면 임의 기본값으로 계산하지 않고 오류로 알린다."""
     p = data_path("margin_rules.json")
     if not os.path.exists(p):
-        import shutil
-        shutil.copyfile(os.path.join(DEFAULTS_DIR, "margin_rules.json"), p)
+        raise RuntimeError(f"{p} 파일이 없습니다. 거래처 마진 설정 파일(margin_rules.json)을 공유폴더에 넣으세요.\n"
+                           "형식은 저장소의 margin_rules.template.json 을 참고하세요.")
     return p
 
 

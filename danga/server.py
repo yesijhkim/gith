@@ -9,7 +9,8 @@ try:
     DB = core.connect(core.data_path("danga.db"))   # 모든 데이터는 공유폴더(AI업무)에 저장
 except RuntimeError as e:
     sys.exit(str(e))
-core.init_products(DB, os.path.join(HERE, "data", "te_products.csv"))
+if os.path.exists(core.data_path("te_products.csv")):   # 상품-담당자 표도 공유폴더에서 읽는다
+    core.init_products(DB, core.data_path("te_products.csv"))
 DB.row_factory = lambda cur, row: {d[0]: v for d, v in zip(cur.description, row)}
 
 
@@ -65,8 +66,6 @@ class H(BaseHTTPRequestHandler):
                 return self._send(core.calculate(data))
             if self.path == "/api/save":
                 return self._send(core.save_quote(DB, data["p"], data["meta"]))
-            if self.path == "/api/import_kakao":   # 카톡 내보내기 txt 내용 -> 거래처별 과거 매출단가
-                return self._send(kakao.import_chat(DB, data["text"], data["customer"].strip()))
             if self.path == "/api/settings":   # 부가세/운송료/가산계수 기본값 변경
                 r = core.load_rules()
                 for k in ("RMB", "PUND", "USD_LCL", "USD_FCL"):

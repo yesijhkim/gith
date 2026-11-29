@@ -19,7 +19,7 @@ th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;white-
 <div class="row" style="margin-bottom:10px"><h1 style="margin:0;flex:1">매출단가 산정</h1>
  <div style="width:210px"><label>내부용 · 부가세 구분</label><select id="topVat"><option value="10">부가세 10% (기본)</option><option value="18">부가세 18%</option></select></div></div>
 <div class="card"><h2>1. 상품 · 거래처</h2><div class="grid">
- <div><label>거래처</label><input id="customer" list="custs" placeholder="예: 경우상사"></div>
+ <div><label>거래처</label><input id="customer" list="custs" placeholder="거래처 이름"></div>
  <div><label>우리 품명</label><input id="product"></div>
  <div><label>거래처 품명</label><input id="cust_name"></div>
  <div><label>혼용율</label><input id="mix"></div>
@@ -54,12 +54,6 @@ th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;white-
  <div class="row"><button onclick="save()">이 단가로 확정 · 이력 저장</button><button class="sec" onclick="copyTxt()">거래처용 문구 복사</button></div>
  <label style="margin-top:10px">거래처 전달 문구 (양식은 받은 뒤 맞춥니다)</label><textarea id="out" rows="5"></textarea>
 </div>
-
-<div class="card"><h2>카톡 매출단가 가져오기 <span class="hint">— 임시 수동 입력용입니다. 기존 프로그램이 저장한 카톡 데이터에 연결하면 이 칸은 쓰지 않습니다</span></h2>
- <div class="grid"><div><label>거래처(채팅방 이름)</label><input id="k_cust" list="custs"></div>
- <div><label>내보내기 파일</label><input id="k_file" type="file" accept=".txt,.csv"></div>
- <div><label>&nbsp;</label><button onclick="importKakao()">가져오기</button></div></div>
- <div class="hint" id="k_res"></div></div>
 
 <div class="card"><h2>기본값 설정 <span class="hint">— 위 조정값 칸이 비어 있을 때 쓰는 기본값 (각 단가 건에서는 따로 바꿀 수 있음)</span></h2><div class="grid">
  <div><label>부가세 % · 위안/파운드</label><input id="s_rmb" type="number" step="any"></div>
@@ -112,9 +106,6 @@ const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 function fmtOut(r){const u=$('unit').value,m=$('vat_mode').value,ex=r.price_ex.toLocaleString(),inc=r.price_inc.toLocaleString();
  const p=m=='ex'?`${u}/ ${ex}원 부가세 별도 입니다.`:m=='inc'?`${u}/ ${inc}원 부가세 포함 입니다.`:`${u}/ ${ex}원 부가세 별도\n${inc}원 부가세 포함 입니다.`;
  return [$('cust_name').value,$('product').value,$('mix').value,p,$('qdate').value,'감사합니다.'].filter(x=>x).join('\n')}
-async function importKakao(){const f=$('k_file').files[0],c=$('k_cust').value.trim();if(!f||!c){$('k_res').textContent='거래처와 파일을 선택하세요';return}
- const text=await f.text();const r=await api('/api/import_kakao',{customer:c,text});
- $('k_res').textContent=r.error?r.error:`단가 메시지 ${r.found}건 찾음 · 새로 저장 ${r.new}건`}
 async function loadCands(){const p=$('product').value.trim()||$('cust_name').value.trim();if(!p){return}
  const rows=await api('/api/candidates?product='+encodeURIComponent(p));
  $('candMsg').textContent=rows.length?'맨 위가 가장 최근입니다. 카톡 매출은 보낸 거래처의 마진으로 매입원가를 역산한 값입니다.':'이 상품의 카톡 매출 이력이 없습니다. (자재관리·텔레그램·위챗 가져오기는 다음 단계) 매입가를 직접 입력하세요.';
