@@ -1,0 +1,11 @@
+{
+  "_설명": "마진 규칙 설정. 바뀌면 숫자만 고치세요. 구간 기준은 '마진 적용 전 순수 매입원가(원)'.",
+  "default_rate": 10,
+  "fixed_rate": {"우정섬유": 11, "민텍스": 11, "대율섬유": 11},
+  "tiered_customers": ["경우상사", "인트로", "아라상사"],
+  "tier_low": 30000,
+  "tier_high": 50000,
+  "tier_rates": {"low": 10, "mid": 9, "high": 8},
+  "vat_multiplier": 1.1,
+  "price_round_unit": 1
+}
