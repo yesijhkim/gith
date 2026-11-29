@@ -1,0 +1,67 @@
+"""단가 화면 서버. 실행: python3 server.py  -> http://localhost:8765  (표준 라이브러리만 사용)"""
+import json, os, sys, datetime
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlparse, parse_qs
+import core
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DB = core.connect(os.path.join(HERE, "danga.db"))
+DB.row_factory = lambda cur, row: {d[0]: v for d, v in zip(cur.description, row)}
+
+
+class H(BaseHTTPRequestHandler):
+    def _send(self, obj, code=200, ctype="application/json"):
+        body = obj.encode() if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype + "; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers(); self.wfile.write(body)
+
+    def do_GET(self):
+        u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        try:
+            if u.path == "/":
+                return self._send(open(os.path.join(HERE, "index.html"), encoding="utf-8").read(), ctype="text/html")
+            if u.path == "/api/rules":
+                r = core.load_rules()
+                custs = [r[k] for k in ()] or list(r["fixed_rate"]) + r["tiered_customers"]
+                old = [x["customer"] for x in DB.execute("SELECT DISTINCT customer FROM quote_history")]
+                return self._send({"customers": sorted(set(custs + old)), "vat_default": core.VAT_DEFAULT,
+                                   "freight": core.FREIGHT_KG, "uplift": core.USD_UPLIFT})
+            if u.path == "/api/fx":
+                cur = q.get("currency")
+                if q.get("date"):
+                    return self._send({"rate": core.fx_on(DB, cur, q["date"])})
+                return self._send(DB.execute("SELECT * FROM fx_rate ORDER BY effective_from DESC, id DESC LIMIT 30").fetchall())
+            if u.path == "/api/history":
+                w, a = [], []
+                for k in ("customer", "product"):
+                    if q.get(k): w.append(f"{k} LIKE ?"); a.append(f"%{q[k]}%")
+                sql = "SELECT * FROM quote_history" + (" WHERE " + " AND ".join(w) if w else "") + " ORDER BY id DESC LIMIT 200"
+                return self._send(DB.execute(sql, a).fetchall())
+            self._send({"error": "not found"}, 404)
+        except Exception as e:
+            self._send({"error": str(e)}, 400)
+
+    def do_POST(self):
+        try:
+            data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            if self.path == "/api/calc":
+                return self._send(core.calculate(data))
+            if self.path == "/api/save":
+                return self._send(core.save_quote(DB, data["p"], data["meta"]))
+            if self.path == "/api/fx":
+                core.set_fx(DB, data["currency"], float(data["rate"]),
+                            data.get("date") or datetime.date.today().isoformat(), data.get("note", ""))
+                return self._send({"ok": True})
+            self._send({"error": "not found"}, 404)
+        except Exception as e:
+            self._send({"error": str(e)}, 400)
+
+    def log_message(self, *a): pass
+
+
+if __name__ == "__main__":
+    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
+    print(f"http://localhost:{port}")
+    HTTPServer(("127.0.0.1", port), H).serve_forever()

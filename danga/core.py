@@ -59,11 +59,10 @@ CREATE TABLE IF NOT EXISTS fx_rate(
 CREATE TABLE IF NOT EXISTS quote_history(
   id INTEGER PRIMARY KEY, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
   customer TEXT NOT NULL, product TEXT NOT NULL, manager TEXT,
-  cost_krw REAL NOT NULL, cost_source TEXT NOT NULL, source_date TEXT,
-  currency TEXT DEFAULT 'KRW', fx_rate REAL, usd_mode TEXT,
-  margin_rate REAL NOT NULL, margin_changed INTEGER NOT NULL DEFAULT 0,
-  vat_included INTEGER NOT NULL DEFAULT 0, price INTEGER NOT NULL, note TEXT,
-  old_fx REAL, route TEXT);
+  route TEXT NOT NULL, cost_krw REAL, usd REAL, old_fx REAL, new_fx REAL,
+  cost_source TEXT, source_date TEXT,
+  margin_rate REAL NOT NULL, default_margin REAL NOT NULL, margin_changed INTEGER NOT NULL DEFAULT 0,
+  vat_pct REAL NOT NULL, freight REAL, price_ex INTEGER NOT NULL, price_inc INTEGER NOT NULL, note TEXT);
 """
 
 
@@ -85,7 +84,7 @@ def fx_on(db, currency, date):
                    "ORDER BY effective_from DESC, id DESC LIMIT 1", (currency, date)).fetchone()
     if not r:
         raise LookupError(f"{currency} 환율이 {date} 이전에 지정된 적이 없습니다. 환율 변경창에서 먼저 지정하세요.")
-    return r[0]
+    return r["rate"] if isinstance(r, dict) else r[0]
 
 
 # ---------------- 엑셀 '단가계산식' 시트의 계산식 (그대로 이식) ----------------
@@ -120,19 +119,60 @@ def usd_route(usd, fx, margin_mult, mode, uplift=USD_UPLIFT):
             "ex_vat": f / 1.1 * margin_mult + fr, "inc_vat": f * margin_mult + fr}
 
 
-def make_quote(db, customer, product, cost_krw, cost_source, source_date=None, manager=None,
-               vat=False, rate_override=None, currency="KRW", fx_rate=None, usd_mode=None,
-               note="", rules=None):
-    """계산 + 이력 저장. rate_override가 있으면 수동 변경(이력에 표시)."""
+ROUTES = ("RMB", "PUND", "USD_HY", "USD_FCL")
+VAT_DEFAULT = {"RMB": 18, "PUND": 18, "USD_HY": 10, "USD_FCL": 10}
+
+
+def calculate(p, rules=None):
+    """화면 입력 한 묶음(p)으로 계산. 마진/부가세/환율/운송료를 모두 입력값으로 바꿀 수 있다.
+    p: route, customer, cost_krw(RMB/PUND), old_fx, new_fx, usd(USD), usd_uplift,
+       margin_pct(None=거래처 기본), vat_pct(None=경로 기본), freight(None=경로 기본)"""
     rules = rules or load_rules()
-    base = margin_rate(customer, cost_krw, rules)
-    rate = base if rate_override is None else rate_override
-    price = sell_price(cost_krw, rate, vat, rules)
+    route = p["route"]
+    if route not in ROUTES:
+        raise ValueError("경로는 RMB, PUND, USD_HY, USD_FCL 중 하나")
+    vat = VAT_DEFAULT[route] if p.get("vat_pct") in (None, "") else float(p["vat_pct"])
+    frt = p.get("freight")
+    if route in ("RMB", "PUND"):
+        cost = float(p["cost_krw"])
+        old_fx, new_fx = float(p["old_fx"]), float(p["new_fx"])
+        basis = cost                                   # 구간 판정: 환율 바꾸기 전 매입원가
+        now = new_fx * (cost / old_fx) / (LB_PER_KG if route == "PUND" else 1)
+        frt = FREIGHT_KG if frt in (None, "") else float(frt)
+    else:
+        uplift = float(p.get("usd_uplift") or USD_UPLIFT)
+        new_fx = float(p["new_fx"]); old_fx = None
+        now = new_fx * float(p["usd"]) * uplift        # 부가세 포함액으로 취급(엑셀 F14)
+        basis = now
+        if frt in (None, ""):
+            frt = FREIGHT_KG if route == "USD_HY" else 0
+        frt = float(frt)
+    default = margin_rate(p["customer"], basis, rules)
+    m = default if p.get("margin_pct") in (None, "") else float(p["margin_pct"])
+    mult = 1 + m / 100
+    unit = rules.get("price_round_unit", 1)
+    if route in ("RMB", "PUND"):
+        ex = now * mult + frt
+        inc = ex * (1 + vat / 100)
+    else:
+        ex = now / (1 + vat / 100) * mult + frt
+        inc = now * mult + frt
+    return {"route": route, "cost_now": now, "basis_cost": basis, "margin_pct": m,
+            "default_margin": default, "margin_changed": m != default, "vat_pct": vat,
+            "freight": frt, "old_fx": old_fx, "new_fx": new_fx,
+            "price_ex": round_half_up(ex, unit), "price_inc": round_half_up(inc, unit)}
+
+
+def save_quote(db, p, meta, rules=None):
+    """계산 후 이력 저장. meta: product, manager, cost_source, source_date, note"""
+    r = calculate(p, rules)
     db.execute(
-        "INSERT INTO quote_history(customer,product,manager,cost_krw,cost_source,source_date,"
-        "currency,fx_rate,usd_mode,margin_rate,margin_changed,vat_included,price,note) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (customer, product, manager, cost_krw, cost_source, source_date, currency, fx_rate,
-         usd_mode, rate, int(rate != base), int(vat), price, note))
+        "INSERT INTO quote_history(customer,product,manager,route,cost_krw,usd,old_fx,new_fx,cost_source,"
+        "source_date,margin_rate,default_margin,margin_changed,vat_pct,freight,price_ex,price_inc,note) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (p["customer"], meta["product"], meta.get("manager"), r["route"], p.get("cost_krw") or None,
+         p.get("usd") or None, r["old_fx"], r["new_fx"], meta.get("cost_source"), meta.get("source_date"),
+         r["margin_pct"], r["default_margin"], int(r["margin_changed"]), r["vat_pct"], r["freight"],
+         r["price_ex"], r["price_inc"], meta.get("note")))
     db.commit()
-    return {"price": price, "margin_rate": rate, "default_rate": base, "changed": rate != base}
+    return r

@@ -1,0 +1,97 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>매출단가</title>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--ink:#1c2230;--mut:#6b7385;--line:#dde1e8;--acc:#2f5bd6;--warn:#c2410c;--ok:#15803d}
+@media(prefers-color-scheme:dark){:root{--bg:#14171d;--card:#1d222b;--ink:#e6e9ef;--mut:#98a1b3;--line:#2e3542;--acc:#7a9bff;--warn:#fb923c;--ok:#4ade80}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,"Malgun Gothic",sans-serif}
+main{max-width:1000px;margin:0 auto;padding:16px}h1{font-size:20px;margin:0 0 12px}h2{font-size:15px;margin:0 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+label{display:block;font-size:12px;color:var(--mut);margin-bottom:2px}
+input,select,textarea,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 8px;width:100%}
+button{cursor:pointer;background:var(--acc);color:#fff;border:0;font-weight:600}button.sec{background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+.edit{outline:2px solid var(--warn);outline-offset:-1px}.hint{font-size:12px;color:var(--mut)}
+.res{display:grid;grid-template-columns:1fr 1fr;gap:10px}.big{font-size:26px;font-weight:700}
+.tag{font-size:12px;color:var(--warn);font-weight:600}table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}.scroll{overflow-x:auto}
+#err{color:var(--warn);min-height:20px}.row{display:flex;gap:8px;align-items:end}
+</style></head><body><main>
+<h1>매출단가 산정</h1>
+<div class="card"><h2>1. 상품 · 거래처</h2><div class="grid">
+ <div><label>거래처</label><input id="customer" list="custs" placeholder="예: 경우상사"></div>
+ <div><label>상품명</label><input id="product"></div>
+ <div><label>담당자</label><input id="manager"></div>
+ <div><label>단가 출처</label><select id="cost_source"><option>자재관리 매입</option><option>텔레그램</option><option>위챗</option><option>카톡(과거 매출)</option><option>직접입력</option></select></div>
+ <div><label>출처 날짜</label><input id="source_date" type="date"></div>
+ <div><label>계산 경로</label><select id="route"><option value="RMB">위안(RMB)</option><option value="PUND">파운드단가</option><option value="USD_HY">달러 HY</option><option value="USD_FCL">달러 FCL</option></select></div>
+</div><datalist id="custs"></datalist></div>
+
+<div class="card"><h2>2. 조정값 <span class="hint">— 주황 테두리 = 기본값에서 바꾼 값 (이력에 기록됨)</span></h2><div class="grid">
+ <div id="g_cost"><label>찾은 매입가 (원)</label><input id="cost_krw" type="number" step="any"></div>
+ <div id="g_usd" hidden><label>달러 단가 ($)</label><input id="usd" type="number" step="any"></div>
+ <div id="g_old"><label>기존 적용환율</label><input id="old_fx" type="number" step="any"></div>
+ <div><label>변경(현재) 환율</label><div class="row"><input id="new_fx" type="number" step="any"><button class="sec" style="width:auto" onclick="loadFx()">불러오기</button></div></div>
+ <div id="g_up" hidden><label>달러 가산계수</label><input id="usd_uplift" type="number" step="any"></div>
+ <div><label>마진율 (%) <span id="mHint" class="hint"></span></label><input id="margin_pct" type="number" step="any"></div>
+ <div><label>부가세 (%)</label><div class="row"><select id="vatSel" style="width:auto"><option value="18">18%</option><option value="10">10%</option><option value="x">직접</option></select><input id="vat_pct" type="number" step="any"></div></div>
+ <div><label>운송료 (KG당, 원)</label><input id="freight" type="number" step="any"></div>
+</div></div>
+
+<div class="card"><h2>3. 결과</h2><div id="err"></div>
+ <div class="res"><div><label>매출단가 (부가세 별도)</label><div class="big" id="r_ex">-</div></div>
+ <div><label>매출단가 (부가세 포함)</label><div class="big" id="r_inc">-</div></div></div>
+ <p class="hint" id="r_info"></p>
+ <div class="row"><button onclick="save()">이 단가로 확정 · 이력 저장</button><button class="sec" onclick="copyTxt()">거래처용 문구 복사</button></div>
+ <label style="margin-top:10px">거래처 전달 문구 (양식은 받은 뒤 맞춥니다)</label><textarea id="out" rows="5"></textarea>
+</div>
+
+<div class="card"><h2>환율 변경창 <span class="hint">— 지정한 날짜부터 그 환율로 계산됩니다</span></h2><div class="grid">
+ <div><label>통화</label><select id="fxc"><option>CNY</option><option>USD</option></select></div>
+ <div><label>새 환율</label><input id="fxr" type="number" step="any"></div>
+ <div><label>적용 시작일</label><input id="fxd" type="date"></div>
+ <div><label>&nbsp;</label><button onclick="setFx()">환율 지정</button></div></div>
+ <div class="scroll"><table id="fxt"></table></div></div>
+
+<div class="card"><h2>이력 조회 <span class="hint">— 위 거래처·상품 칸 값으로 검색 (비우면 전체)</span></h2>
+ <div class="row"><button class="sec" onclick="hist('customer')">이 거래처 이력</button><button class="sec" onclick="hist('product')">이 상품의 모든 거래처 이력</button></div>
+ <div class="scroll"><table id="ht"></table></div></div>
+</main>
+<script>
+const $=id=>document.getElementById(id),num=v=>v===''||v==null?null:Number(v);
+let last=null,t=null,vatTouched=false;
+async function api(u,b){const r=await fetch(u,b?{method:'POST',body:JSON.stringify(b)}:{});return r.json()}
+const isUsd=()=>$('route').value.startsWith('USD');
+function payload(){return{route:$('route').value,customer:$('customer').value,cost_krw:num($('cost_krw').value),usd:num($('usd').value),
+ old_fx:num($('old_fx').value),new_fx:num($('new_fx').value),usd_uplift:num($('usd_uplift').value),
+ margin_pct:num($('margin_pct').value),vat_pct:num($('vat_pct').value),freight:num($('freight').value)}}
+function layout(){const u=isUsd();$('g_cost').hidden=u;$('g_old').hidden=u;$('g_usd').hidden=!u;$('g_up').hidden=!u}
+async function calc(){layout();const p=payload();
+ try{const need=isUsd()?(p.usd&&p.new_fx):(p.cost_krw&&p.old_fx&&p.new_fx);if(!need||!p.customer){$('err').textContent=need?'거래처를 입력하세요':'';return}
+ const r=await api('/api/calc',p);if(r.error){$('err').textContent=r.error;return}$('err').textContent='';last=r;
+ $('r_ex').textContent=r.price_ex.toLocaleString()+' 원';$('r_inc').textContent=r.price_inc.toLocaleString()+' 원';
+ $('mHint').textContent='(거래처 기본 '+r.default_margin+'%)';$('margin_pct').classList.toggle('edit',r.margin_changed);
+ if(p.margin_pct==null)$('margin_pct').placeholder=r.default_margin;
+ $('r_info').textContent=`현재 환율 적용 원가 ${Math.round(r.cost_now).toLocaleString()}원 · 마진 ${r.margin_pct}%${r.margin_changed?' (기본값에서 변경)':''} · 부가세 ${r.vat_pct}% · 운송료 ${r.freight.toLocaleString()}원`;
+ $('out').value=`[${p.customer}] ${$('product').value||'(상품명)'}\n매출단가(부가세 별도): ${r.price_ex.toLocaleString()}원\n매출단가(부가세 포함 ${r.vat_pct}%): ${r.price_inc.toLocaleString()}원`;
+ }catch(e){$('err').textContent=e}}
+function sched(){clearTimeout(t);t=setTimeout(calc,150)}
+async function save(){if(!last){return}const m={product:$('product').value,manager:$('manager').value,cost_source:$('cost_source').value,source_date:$('source_date').value||null};
+ if(!m.product){$('err').textContent='상품명을 입력하세요';return}
+ const r=await api('/api/save',{p:payload(),meta:m});$('err').textContent=r.error||'';if(!r.error){$('err').textContent='';alert('이력에 저장했습니다');hist('customer')}}
+function copyTxt(){$('out').select();document.execCommand('copy')}
+async function loadFx(){const c=isUsd()?'USD':'CNY';const r=await api(`/api/fx?currency=${c}&date=${new Date().toISOString().slice(0,10)}`);
+ if(r.error){$('err').textContent=r.error}else{$('new_fx').value=r.rate;sched()}}
+async function setFx(){const r=await api('/api/fx',{currency:$('fxc').value,rate:$('fxr').value,date:$('fxd').value});
+ if(r.error){$('err').textContent=r.error;return}fxList()}
+async function fxList(){const rows=await api('/api/fx');$('fxt').innerHTML='<tr><th>통화</th><th>환율</th><th>적용 시작일</th></tr>'+rows.map(r=>`<tr><td>${r.currency}</td><td>${r.rate}</td><td>${r.effective_from}</td></tr>`).join('')}
+async function hist(by){const q=new URLSearchParams();if(by=='customer')q.set('customer',$('customer').value);else q.set('product',$('product').value);
+ const rows=await api('/api/history?'+q);const rt={RMB:'위안',PUND:'파운드',USD_HY:'$HY',USD_FCL:'$FCL'};
+ $('ht').innerHTML='<tr><th>일시</th><th>거래처</th><th>상품</th><th>담당</th><th>경로</th><th>마진</th><th>기존환율</th><th>변경환율</th><th>부가세</th><th>별도</th><th>포함</th><th>출처</th></tr>'+
+ rows.map(r=>`<tr><td>${r.created_at.slice(0,10)}</td><td>${r.customer}</td><td>${r.product}</td><td>${r.manager||''}</td><td>${rt[r.route]}</td><td>${r.margin_rate}%${r.margin_changed?' ⚠기본'+r.default_margin+'%':''}</td><td>${r.old_fx??''}</td><td>${r.new_fx}</td><td>${r.vat_pct}%</td><td>${r.price_ex.toLocaleString()}</td><td>${r.price_inc.toLocaleString()}</td><td>${r.cost_source||''}</td></tr>`).join('')}
+$('vatSel').onchange=()=>{vatTouched=true;if($('vatSel').value!='x')$('vat_pct').value=$('vatSel').value;sched()};
+$('route').onchange=()=>{vatTouched=false;$('vat_pct').value='';setVatDefault();sched()};
+function setVatDefault(){const d=isUsd()?10:18;$('vat_pct').placeholder=d;$('vatSel').value=String(d)}
+['customer','cost_krw','usd','old_fx','new_fx','usd_uplift','margin_pct','vat_pct','freight'].forEach(i=>$(i).addEventListener('input',()=>{if(i=='vat_pct')$('vatSel').value='x';sched()}));
+(async()=>{const r=await api('/api/rules');$('custs').innerHTML=r.customers.map(c=>`<option>${c}</option>`).join('');
+ $('freight').placeholder=r.freight;$('usd_uplift').placeholder=r.uplift;$('fxd').value=new Date().toISOString().slice(0,10);setVatDefault();layout();fxList()})();
+</script></body></html>
