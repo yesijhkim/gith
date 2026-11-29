@@ -5,7 +5,10 @@ from urllib.parse import urlparse, parse_qs
 import core, kakao
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DB = core.connect(os.path.join(HERE, "danga.db"))
+try:
+    DB = core.connect(core.data_path("danga.db"))   # 모든 데이터는 공유폴더(AI업무)에 저장
+except RuntimeError as e:
+    sys.exit(str(e))
 core.init_products(DB, os.path.join(HERE, "data", "te_products.csv"))
 DB.row_factory = lambda cur, row: {d[0]: v for d, v in zip(cur.description, row)}
 
@@ -70,7 +73,7 @@ class H(BaseHTTPRequestHandler):
                     if k in data.get("vat_default", {}): r["vat_default"][k] = float(data["vat_default"][k])
                 for k in ("freight_kg", "usd_uplift"):
                     if data.get(k) not in (None, ""): r[k] = float(data[k])
-                json.dump(r, open(core.RULES_PATH, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+                json.dump(r, open(core.rules_path(), "w", encoding="utf-8"), ensure_ascii=False, indent=2)
                 return self._send({"ok": True})
             if self.path == "/api/fx":
                 core.set_fx(DB, data["currency"], float(data["rate"]),
@@ -85,5 +88,5 @@ class H(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
-    print(f"http://localhost:{port}")
+    print(f"데이터 폴더: {core.data_dir()}\nhttp://localhost:{port}")
     HTTPServer(("127.0.0.1", port), H).serve_forever()

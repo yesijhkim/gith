@@ -1,3 +1,5 @@
+import os, tempfile
+os.environ["DANGA_DATA"] = tempfile.mkdtemp()   # 테스트는 임시 폴더 사용
 import core, unittest
 
 R = core.load_rules()
@@ -58,6 +60,15 @@ class T(unittest.TestCase):
         r = dict(core.load_rules(), vat_default={"RMB": 10, "PUND": 10, "USD_LCL": 18, "USD_FCL": 18})
         q = core.calculate(dict(route="USD_FCL", customer="아무업체", usd=12.3, new_fx=1350), r)
         self.assertEqual(q["vat_pct"], 18)
+    def test_data_dir_rule(self):
+        d = core.data_dir()                                   # 설정 파일이 데이터 폴더에 만들어진다
+        core.load_rules(); self.assertTrue(os.path.exists(os.path.join(d, "margin_rules.json")))
+        old = os.environ["DANGA_DATA"]
+        os.environ["DANGA_DATA"] = "/proc/없는/공유폴더"          # 연결 불가 -> 로컬로 몰래 저장하지 않고 오류
+        try:
+            with self.assertRaises(RuntimeError): core.data_dir()
+        finally:
+            os.environ["DANGA_DATA"] = old
     def test_manager(self):
         db = core.connect(":memory:")
         core.save_quote(db, dict(route="RMB", customer="A", cost_krw=1000, old_fx=200, new_fx=200),

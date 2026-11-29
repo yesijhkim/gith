@@ -1,3 +1,5 @@
+import os, tempfile
+os.environ["DANGA_DATA"] = tempfile.mkdtemp()   # 테스트는 임시 폴더 사용
 import unittest, core, kakao
 
 R = core.load_rules()

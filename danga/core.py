@@ -13,11 +13,39 @@ import sqlite3
 from decimal import Decimal, ROUND_HALF_UP
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-RULES_PATH = os.path.join(HERE, "margin_rules.json")
+
+# ---- 데이터 저장 위치 (규정: 모든 데이터는 회사 공유폴더에 저장해서 집/회사에서 이어서 쓴다) ----
+DEFAULT_DATA_DIR = r"\\100.97.191.7\home\AI업무\단가"
+DEFAULTS_DIR = HERE            # 공유폴더에 처음 만들 때 복사해 쓰는 기본 설정/상품표(저장소에 포함)
 
 
-def load_rules(path=RULES_PATH):
-    with open(path, encoding="utf-8") as f:
+def data_dir():
+    """DANGA_DATA 환경변수(테스트/임시) > 기본 공유폴더. 연결이 안 되면 오류를 낸다(로컬에 몰래 저장하지 않음)."""
+    d = os.environ.get("DANGA_DATA") or DEFAULT_DATA_DIR
+    try:
+        os.makedirs(d, exist_ok=True)
+        if not os.access(d, os.W_OK):
+            raise OSError("쓰기 권한 없음")
+    except OSError as e:
+        raise RuntimeError(f"데이터 폴더에 연결할 수 없습니다: {d}\n공유폴더(AI업무)가 연결돼 있는지 확인한 뒤 다시 실행하세요. ({e})")
+    return d
+
+
+def data_path(name):
+    return os.path.join(data_dir(), name)
+
+
+def rules_path():
+    """설정 파일은 공유폴더에 둔다. 없으면 기본값을 복사해서 만든다."""
+    p = data_path("margin_rules.json")
+    if not os.path.exists(p):
+        import shutil
+        shutil.copyfile(os.path.join(DEFAULTS_DIR, "margin_rules.json"), p)
+    return p
+
+
+def load_rules(path=None):
+    with open(path or rules_path(), encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -67,7 +95,7 @@ CREATE TABLE IF NOT EXISTS quote_history(
 
 
 def connect(path):
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, timeout=30)   # 공유폴더 DB: 잠금 대기 30초
     db.executescript(SCHEMA)
     return db
 
