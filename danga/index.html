@@ -16,6 +16,7 @@ button{cursor:pointer;background:var(--acc);color:#fff;border:0;font-weight:600}
 th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}.scroll{overflow-x:auto}
 #err{color:var(--warn);min-height:20px}.row{display:flex;gap:8px;align-items:end}
 </style></head><body><main>
+<div id="pi-slot" style="text-align:right;margin:-6px 0 4px"></div>
 <div class="row" style="margin-bottom:10px"><h1 style="margin:0;flex:1">매출단가 산정</h1>
  <div style="width:210px"><label>내부용 · 부가세 구분</label><select id="topVat"><option value="10">부가세 10% (기본)</option><option value="18">부가세 18%</option></select></div></div>
 <div class="card"><h2>1. 상품 · 거래처</h2><div class="grid">
@@ -152,4 +153,4 @@ function setVatDefault(){const d=vatDef();$('vat_pct').placeholder=d;$('vatSel')
  MG=r.managers;VD=r.vat_default;$('manager').innerHTML='<option value="">(선택)</option>'+MG.map(m=>`<option value="${m.code}">${m.name} (${m.code} · ${m.room})</option>`).join('');
  $('topVat').value=String(VD.RMB);$('s_rmb').value=VD.RMB;$('s_lcl').value=VD.USD_LCL;$('s_fcl').value=VD.USD_FCL;
  $('s_frt').value=r.freight;$('s_up').value=r.uplift;$('freight').placeholder=r.freight;$('usd_uplift').placeholder=r.uplift;$('fxd').value=new Date().toISOString().slice(0,10);$('qdate').value=$('fxd').value;setVatDefault();layout();fxList()})();
-</script></body></html>
+</script><script src="/program-info.js" defer></script></body></html>

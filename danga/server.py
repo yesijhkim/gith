@@ -3,7 +3,7 @@ DANGA_HOST 로 접속 주소 변경(기본 127.0.0.1=이 컴퓨터만). 로그�
 import json, os, sys, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
-import core, sources
+import core, sources, program_info_py
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 try:
@@ -13,6 +13,24 @@ except RuntimeError as e:
 if os.path.exists(core.data_path("te_products.csv")):   # 상품-담당자 표도 공유폴더에서 읽는다
     core.init_products(DB, core.data_path("te_products.csv"))
 DB.row_factory = lambda cur, row: {d[0]: v for d, v in zip(cur.description, row)}
+
+
+def program_status():
+    """제작 정보 화면 맨 위 '지금 상태' 칸 (요청마다 새로 확인)."""
+    st = {"공유폴더(데이터)": core.data_dir()}
+    for name in ("danga.db", "margin_rules.json", "te_products.csv", "wechat.db"):
+        st[name] = "있음" if os.path.exists(core.data_path(name)) else "없음"
+    for key, label in (("kakao_db", "카톡 수집 DB"), ("bot_db", "텔레그램 DB")):
+        try:
+            sources.open_ro(sources.setting(key)).close(); st[label] = "연결됨(읽기 전용)"
+        except Exception as e:
+            st[label] = f"연결 안 됨: {e}"
+    r = DB.execute("SELECT COUNT(*) AS n, MAX(created_at) AS last FROM quote_history").fetchone()
+    st["저장된 견적"] = f"{r['n']}건 (마지막 {r['last'] or '-'})"
+    fx = DB.execute("SELECT currency, rate, effective_from FROM fx_rate f WHERE id=(SELECT id FROM fx_rate g WHERE g.currency=f.currency "
+                    "ORDER BY effective_from DESC, id DESC LIMIT 1) ORDER BY currency").fetchall()
+    st["현재 환율"] = ", ".join(f"{x['currency']} {x['rate']} ({x['effective_from']}부터)" for x in fx) or "없음"
+    return st
 
 
 class H(BaseHTTPRequestHandler):
@@ -26,6 +44,9 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}
         try:
+            pi = program_info_py.handle(u.path, HERE, program_status)   # 오른쪽 위 '제작 정보' (모든 프로그램 기본 규정)
+            if pi:
+                return self._send(pi[0], ctype=pi[1])
             if u.path == "/":
                 return self._send(open(os.path.join(HERE, "index.html"), encoding="utf-8").read(), ctype="text/html")
             if u.path == "/api/rules":

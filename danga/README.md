@@ -25,5 +25,9 @@
 ## 저장소에 두지 않는 것
 거래처 이름, 거래처별 마진율, 상품 목록, 내부 서버 경로는 이 저장소에 올리지 않는다.
 
+## 제작 정보 (오른쪽 위 링크)
+화면 오른쪽 위 **ⓘ 제작 정보** → 이 프로그램을 만든 규정, 전체 구조, 절차, 데이터 출처, 지금 상태(자동), 변경 결과 기록.
+내용은 `PROGRAM_INFO.md` 를 그때그때 읽어 보여 주므로, 프로그램을 고칠 때 이 파일의 7절(변경 결과 기록)도 반드시 함께 고친다.
+
 ## 테스트
-`python3 test_core.py && python3 test_kakao.py && python3 test_sources.py && python3 test_wechat.py` (임시 폴더와 예시 설정을 사용하므로 공유폴더를 건드리지 않는다)
+`python3 test_core.py && python3 test_kakao.py && python3 test_sources.py && python3 test_wechat.py && python3 test_program_info.py` (임시 폴더와 예시 설정을 사용하므로 공유폴더를 건드리지 않는다)
