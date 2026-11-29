@@ -20,10 +20,10 @@ th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;white-
 <div class="card"><h2>1. 상품 · 거래처</h2><div class="grid">
  <div><label>거래처</label><input id="customer" list="custs" placeholder="예: 경우상사"></div>
  <div><label>상품명</label><input id="product"></div>
- <div><label>담당자</label><input id="manager"></div>
+ <div><label>담당자 <span id="mgrHint" class="hint"></span></label><select id="manager"></select></div>
  <div><label>단가 출처</label><select id="cost_source"><option>자재관리 매입</option><option>텔레그램</option><option>위챗</option><option>카톡(과거 매출)</option><option>직접입력</option></select></div>
  <div><label>출처 날짜</label><input id="source_date" type="date"></div>
- <div><label>계산 경로</label><select id="route"><option value="RMB">위안(RMB)</option><option value="PUND">파운드단가</option><option value="USD_HY">달러 HY</option><option value="USD_FCL">달러 FCL</option></select></div>
+ <div><label>계산 경로</label><select id="route"><option value="RMB">위안(RMB)</option><option value="PUND">파운드단가</option><option value="USD_LCL">달러 LCL</option><option value="USD_FCL">달러 FCL</option></select></div>
 </div><datalist id="custs"></datalist></div>
 
 <div class="card"><h2>2. 조정값 <span class="hint">— 주황 테두리 = 기본값에서 바꾼 값 (이력에 기록됨)</span></h2><div class="grid">
@@ -45,6 +45,14 @@ th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;white-
  <label style="margin-top:10px">거래처 전달 문구 (양식은 받은 뒤 맞춥니다)</label><textarea id="out" rows="5"></textarea>
 </div>
 
+<div class="card"><h2>기본값 설정 <span class="hint">— 위 조정값 칸이 비어 있을 때 쓰는 기본값 (각 단가 건에서는 따로 바꿀 수 있음)</span></h2><div class="grid">
+ <div><label>부가세 % · 위안/파운드</label><input id="s_rmb" type="number" step="any"></div>
+ <div><label>부가세 % · 달러 LCL</label><input id="s_lcl" type="number" step="any"></div>
+ <div><label>부가세 % · 달러 FCL</label><input id="s_fcl" type="number" step="any"></div>
+ <div><label>운송료 KG당 (원)</label><input id="s_frt" type="number" step="any"></div>
+ <div><label>달러 가산계수</label><input id="s_up" type="number" step="any"></div>
+ <div><label>&nbsp;</label><button onclick="saveSettings()">기본값 저장</button></div></div></div>
+
 <div class="card"><h2>환율 변경창 <span class="hint">— 지정한 날짜부터 그 환율로 계산됩니다</span></h2><div class="grid">
  <div><label>통화</label><select id="fxc"><option>CNY</option><option>USD</option></select></div>
  <div><label>새 환율</label><input id="fxr" type="number" step="any"></div>
@@ -58,9 +66,11 @@ th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;white-
 </main>
 <script>
 const $=id=>document.getElementById(id),num=v=>v===''||v==null?null:Number(v);
-let last=null,t=null,vatTouched=false;
+let last=null,t=null,vatTouched=false,MG=[],VD={};
+const mname=c=>{const m=MG.find(x=>x.code==c);return m?`${m.name}(${m.code})`:(c||'')};
 async function api(u,b){const r=await fetch(u,b?{method:'POST',body:JSON.stringify(b)}:{});return r.json()}
 const isUsd=()=>$('route').value.startsWith('USD');
+const vatDef=()=>VD[$('route').value]??(isUsd()?10:18);
 function payload(){return{route:$('route').value,customer:$('customer').value,cost_krw:num($('cost_krw').value),usd:num($('usd').value),
  old_fx:num($('old_fx').value),new_fx:num($('new_fx').value),usd_uplift:num($('usd_uplift').value),
  margin_pct:num($('margin_pct').value),vat_pct:num($('vat_pct').value),freight:num($('freight').value)}}
@@ -75,9 +85,13 @@ async function calc(){layout();const p=payload();
  $('out').value=`[${p.customer}] ${$('product').value||'(상품명)'}\n매출단가(부가세 별도): ${r.price_ex.toLocaleString()}원\n매출단가(부가세 포함 ${r.vat_pct}%): ${r.price_inc.toLocaleString()}원`;
  }catch(e){$('err').textContent=e}}
 function sched(){clearTimeout(t);t=setTimeout(calc,150)}
-async function save(){if(!last){return}const m={product:$('product').value,manager:$('manager').value,cost_source:$('cost_source').value,source_date:$('source_date').value||null};
+async function save(){if(!last){return}const m={product:$('product').value,manager:$('manager').value||null,cost_source:$('cost_source').value,source_date:$('source_date').value||null};
  if(!m.product){$('err').textContent='상품명을 입력하세요';return}
  const r=await api('/api/save',{p:payload(),meta:m});$('err').textContent=r.error||'';if(!r.error){$('err').textContent='';alert('이력에 저장했습니다');hist('customer')}}
+async function saveSettings(){const r=await api('/api/settings',{vat_default:{RMB:$('s_rmb').value,PUND:$('s_rmb').value,USD_LCL:$('s_lcl').value,USD_FCL:$('s_fcl').value},freight_kg:$('s_frt').value,usd_uplift:$('s_up').value});
+ if(r.error){$('err').textContent=r.error;return}const q=await api('/api/rules');VD=q.vat_default;$('freight').placeholder=q.freight;$('usd_uplift').placeholder=q.uplift;setVatDefault();sched();alert('기본값을 저장했습니다')}
+async function lookupMgr(){const p=$('product').value.trim();if(!p)return;const r=await api('/api/manager?product='+encodeURIComponent(p));
+ $('manager').value=r.manager||'';$('mgrHint').textContent=r.manager?'(상품표에서 자동)':'(미지정 · 선택하면 저장됨)'}
 function copyTxt(){$('out').select();document.execCommand('copy')}
 async function loadFx(){const c=isUsd()?'USD':'CNY';const r=await api(`/api/fx?currency=${c}&date=${new Date().toISOString().slice(0,10)}`);
  if(r.error){$('err').textContent=r.error}else{$('new_fx').value=r.rate;sched()}}
@@ -85,13 +99,16 @@ async function setFx(){const r=await api('/api/fx',{currency:$('fxc').value,rate
  if(r.error){$('err').textContent=r.error;return}fxList()}
 async function fxList(){const rows=await api('/api/fx');$('fxt').innerHTML='<tr><th>통화</th><th>환율</th><th>적용 시작일</th></tr>'+rows.map(r=>`<tr><td>${r.currency}</td><td>${r.rate}</td><td>${r.effective_from}</td></tr>`).join('')}
 async function hist(by){const q=new URLSearchParams();if(by=='customer')q.set('customer',$('customer').value);else q.set('product',$('product').value);
- const rows=await api('/api/history?'+q);const rt={RMB:'위안',PUND:'파운드',USD_HY:'$HY',USD_FCL:'$FCL'};
+ const rows=await api('/api/history?'+q);const rt={RMB:'위안',PUND:'파운드',USD_LCL:'$LCL',USD_FCL:'$FCL'};
  $('ht').innerHTML='<tr><th>일시</th><th>거래처</th><th>상품</th><th>담당</th><th>경로</th><th>마진</th><th>기존환율</th><th>변경환율</th><th>부가세</th><th>별도</th><th>포함</th><th>출처</th></tr>'+
- rows.map(r=>`<tr><td>${r.created_at.slice(0,10)}</td><td>${r.customer}</td><td>${r.product}</td><td>${r.manager||''}</td><td>${rt[r.route]}</td><td>${r.margin_rate}%${r.margin_changed?' ⚠기본'+r.default_margin+'%':''}</td><td>${r.old_fx??''}</td><td>${r.new_fx}</td><td>${r.vat_pct}%</td><td>${r.price_ex.toLocaleString()}</td><td>${r.price_inc.toLocaleString()}</td><td>${r.cost_source||''}</td></tr>`).join('')}
+ rows.map(r=>`<tr><td>${r.created_at.slice(0,10)}</td><td>${r.customer}</td><td>${r.product}</td><td>${mname(r.manager)}</td><td>${rt[r.route]}</td><td>${r.margin_rate}%${r.margin_changed?' ⚠기본'+r.default_margin+'%':''}</td><td>${r.old_fx??''}</td><td>${r.new_fx}</td><td>${r.vat_pct}%</td><td>${r.price_ex.toLocaleString()}</td><td>${r.price_inc.toLocaleString()}</td><td>${r.cost_source||''}</td></tr>`).join('')}
 $('vatSel').onchange=()=>{vatTouched=true;if($('vatSel').value!='x')$('vat_pct').value=$('vatSel').value;sched()};
+$('product').addEventListener('change',lookupMgr);
 $('route').onchange=()=>{vatTouched=false;$('vat_pct').value='';setVatDefault();sched()};
-function setVatDefault(){const d=isUsd()?10:18;$('vat_pct').placeholder=d;$('vatSel').value=String(d)}
+function setVatDefault(){const d=vatDef();$('vat_pct').placeholder=d;$('vatSel').value=[10,18].includes(d)?String(d):'x'}
 ['customer','cost_krw','usd','old_fx','new_fx','usd_uplift','margin_pct','vat_pct','freight'].forEach(i=>$(i).addEventListener('input',()=>{if(i=='vat_pct')$('vatSel').value='x';sched()}));
 (async()=>{const r=await api('/api/rules');$('custs').innerHTML=r.customers.map(c=>`<option>${c}</option>`).join('');
- $('freight').placeholder=r.freight;$('usd_uplift').placeholder=r.uplift;$('fxd').value=new Date().toISOString().slice(0,10);setVatDefault();layout();fxList()})();
+ MG=r.managers;VD=r.vat_default;$('manager').innerHTML='<option value="">(선택)</option>'+MG.map(m=>`<option value="${m.code}">${m.name} (${m.code} · ${m.room})</option>`).join('');
+ $('s_rmb').value=VD.RMB;$('s_lcl').value=VD.USD_LCL;$('s_fcl').value=VD.USD_FCL;
+ $('s_frt').value=r.freight;$('s_up').value=r.uplift;$('freight').placeholder=r.freight;$('usd_uplift').placeholder=r.uplift;$('fxd').value=new Date().toISOString().slice(0,10);setVatDefault();layout();fxList()})();
 </script></body></html>

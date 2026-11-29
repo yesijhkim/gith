@@ -42,17 +42,17 @@ def margin_rate(customer, cost_krw, rules):
     return rules["default_rate"]
 
 
-def sell_price(cost_krw, rate_pct, vat=False, rules=None):
-    """매출단가. rate_pct는 사람이 바꾼 값도 그대로 사용."""
+def sell_price(cost_krw, rate_pct, vat_pct=0, rules=None):
+    """매출단가. rate_pct, vat_pct는 사람이 바꾼 값도 그대로 사용."""
     rules = rules or load_rules()
     p = Decimal(str(cost_krw)) * (Decimal(100) + Decimal(str(rate_pct))) / Decimal(100)
-    if vat:
-        p *= Decimal(str(rules["vat_multiplier"]))
+    p *= (Decimal(100) + Decimal(str(vat_pct))) / Decimal(100)
     return round_half_up(p, rules.get("price_round_unit", 1))
 
 
 # ---------------- 환율 (지정 시점부터 적용, 변경창에서 수동 변경) ----------------
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS product_manager(product TEXT PRIMARY KEY COLLATE NOCASE, manager TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fx_rate(
   id INTEGER PRIMARY KEY, currency TEXT NOT NULL, rate REAL NOT NULL,
   effective_from TEXT NOT NULL, note TEXT);
@@ -88,7 +88,7 @@ def fx_on(db, currency, date):
 
 
 # ---------------- 엑셀 '단가계산식' 시트의 계산식 (그대로 이식) ----------------
-FREIGHT_KG = 4200      # 운송료(KG당) - HY/중국경로에만 가산 (FCL은 가산 안 함)
+FREIGHT_KG = 4200      # 운송료(KG당) - LCL/중국경로에만 가산 (FCL은 가산 안 함)
 RMB_VAT = 1.18         # 위안 경로 부가세포함 배율(엑셀 J열 =I*1.18)
 USD_UPLIFT = 1.18      # 달러 단가에 곱하는 계수(엑셀 C10/C14)
 LB_PER_KG = 2.2046     # 파운드 단가 -> kg 환산
@@ -106,21 +106,20 @@ def rmb_route(cost_krw, old_fx, new_fx, margin_mult, freight=FREIGHT_KG, pound=F
 
 
 def usd_route(usd, fx, margin_mult, mode, uplift=USD_UPLIFT):
-    """달러 경로. mode='HY' 또는 'FCL'.
+    """달러 경로. mode='LCL' 또는 'FCL'.
     엑셀: D=B*C, F14=E*D (=부가세 포함액으로 취급)
-      HY : 별도 = F/1.1*G+4200 , 포함 = F*G+4200
+      LCL : 별도 = F/1.1*G+4200 , 포함 = F*G+4200
       FCL: 별도 = F/1.1*G      , 포함 = F*G   (운송료 없음)"""
-    if mode not in ("HY", "FCL"):
-        raise ValueError("달러 구분은 HY 또는 FCL 이어야 합니다.")
+    if mode not in ("LCL", "FCL"):
+        raise ValueError("달러 구분은 LCL 또는 FCL 이어야 합니다.")
     usd_up = usd * uplift
     f = fx * usd_up
-    fr = FREIGHT_KG if mode == "HY" else 0
+    fr = FREIGHT_KG if mode == "LCL" else 0
     return {"usd_uplifted": usd_up, "cost_now": f,
             "ex_vat": f / 1.1 * margin_mult + fr, "inc_vat": f * margin_mult + fr}
 
 
-ROUTES = ("RMB", "PUND", "USD_HY", "USD_FCL")
-VAT_DEFAULT = {"RMB": 18, "PUND": 18, "USD_HY": 10, "USD_FCL": 10}
+ROUTES = ("RMB", "PUND", "USD_LCL", "USD_FCL")
 
 
 def calculate(p, rules=None):
@@ -130,22 +129,22 @@ def calculate(p, rules=None):
     rules = rules or load_rules()
     route = p["route"]
     if route not in ROUTES:
-        raise ValueError("경로는 RMB, PUND, USD_HY, USD_FCL 중 하나")
-    vat = VAT_DEFAULT[route] if p.get("vat_pct") in (None, "") else float(p["vat_pct"])
+        raise ValueError("경로는 RMB, PUND, USD_LCL, USD_FCL 중 하나")
+    vat = rules["vat_default"][route] if p.get("vat_pct") in (None, "") else float(p["vat_pct"])
     frt = p.get("freight")
     if route in ("RMB", "PUND"):
         cost = float(p["cost_krw"])
         old_fx, new_fx = float(p["old_fx"]), float(p["new_fx"])
         basis = cost                                   # 구간 판정: 환율 바꾸기 전 매입원가
         now = new_fx * (cost / old_fx) / (LB_PER_KG if route == "PUND" else 1)
-        frt = FREIGHT_KG if frt in (None, "") else float(frt)
+        frt = rules["freight_kg"] if frt in (None, "") else float(frt)
     else:
-        uplift = float(p.get("usd_uplift") or USD_UPLIFT)
+        uplift = float(p.get("usd_uplift") or rules["usd_uplift"])
         new_fx = float(p["new_fx"]); old_fx = None
         now = new_fx * float(p["usd"]) * uplift        # 부가세 포함액으로 취급(엑셀 F14)
         basis = now
         if frt in (None, ""):
-            frt = FREIGHT_KG if route == "USD_HY" else 0
+            frt = rules["freight_kg"] if route == "USD_LCL" else 0
         frt = float(frt)
     default = margin_rate(p["customer"], basis, rules)
     m = default if p.get("margin_pct") in (None, "") else float(p["margin_pct"])
@@ -174,5 +173,35 @@ def save_quote(db, p, meta, rules=None):
          p.get("usd") or None, r["old_fx"], r["new_fx"], meta.get("cost_source"), meta.get("source_date"),
          r["margin_pct"], r["default_margin"], int(r["margin_changed"]), r["vat_pct"], r["freight"],
          r["price_ex"], r["price_inc"], meta.get("note")))
+    if meta.get("manager") and meta.get("product"):
+        set_manager(db, meta["product"], meta["manager"])   # 화면에서 지정한 담당자를 상품에 기억
     db.commit()
     return r
+
+
+# ---------------- 상품 담당자 (TE품목 시트 = 이과장 TE 담당) ----------------
+def init_products(db, csv_path):
+    """상품-담당자 표가 비어 있으면 data/te_products.csv로 채운다."""
+    import csv
+    if _count(db):
+        return
+    with open(csv_path, encoding="utf-8") as f:
+        rows = [(r["product"], r["manager"]) for r in csv.DictReader(f)]
+    db.executemany("INSERT OR IGNORE INTO product_manager VALUES(?,?)", rows)
+    db.commit()
+
+
+def _count(db):
+    r = db.execute("SELECT COUNT(*) AS n FROM product_manager").fetchone()
+    return r["n"] if isinstance(r, dict) else r[0]
+
+
+def manager_of(db, product):
+    r = db.execute("SELECT manager FROM product_manager WHERE product=?", (product.strip(),)).fetchone()
+    return (r["manager"] if isinstance(r, dict) else r[0]) if r else None
+
+
+def set_manager(db, product, code):
+    db.execute("INSERT INTO product_manager VALUES(?,?) ON CONFLICT(product) DO UPDATE SET manager=excluded.manager",
+               (product.strip(), code))
+    db.commit()

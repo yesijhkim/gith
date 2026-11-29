@@ -6,6 +6,7 @@ import core
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB = core.connect(os.path.join(HERE, "danga.db"))
+core.init_products(DB, os.path.join(HERE, "data", "te_products.csv"))
 DB.row_factory = lambda cur, row: {d[0]: v for d, v in zip(cur.description, row)}
 
 
@@ -24,10 +25,14 @@ class H(BaseHTTPRequestHandler):
                 return self._send(open(os.path.join(HERE, "index.html"), encoding="utf-8").read(), ctype="text/html")
             if u.path == "/api/rules":
                 r = core.load_rules()
-                custs = [r[k] for k in ()] or list(r["fixed_rate"]) + r["tiered_customers"]
+                custs = list(r["fixed_rate"]) + r["tiered_customers"]
                 old = [x["customer"] for x in DB.execute("SELECT DISTINCT customer FROM quote_history")]
-                return self._send({"customers": sorted(set(custs + old)), "vat_default": core.VAT_DEFAULT,
-                                   "freight": core.FREIGHT_KG, "uplift": core.USD_UPLIFT})
+                return self._send({"customers": sorted(set(custs + old)), "vat_default": r["vat_default"],
+                                   "freight": r["freight_kg"], "uplift": r["usd_uplift"], "managers": r["managers"]})
+            if u.path == "/api/manager":
+                return self._send({"manager": core.manager_of(DB, q.get("product", ""))})
+            if u.path == "/api/settings":
+                return self._send(core.load_rules())
             if u.path == "/api/fx":
                 cur = q.get("currency")
                 if q.get("date"):
@@ -50,6 +55,14 @@ class H(BaseHTTPRequestHandler):
                 return self._send(core.calculate(data))
             if self.path == "/api/save":
                 return self._send(core.save_quote(DB, data["p"], data["meta"]))
+            if self.path == "/api/settings":   # 부가세/운송료/가산계수 기본값 변경
+                r = core.load_rules()
+                for k in ("RMB", "PUND", "USD_LCL", "USD_FCL"):
+                    if k in data.get("vat_default", {}): r["vat_default"][k] = float(data["vat_default"][k])
+                for k in ("freight_kg", "usd_uplift"):
+                    if data.get(k) not in (None, ""): r[k] = float(data[k])
+                json.dump(r, open(core.RULES_PATH, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+                return self._send({"ok": True})
             if self.path == "/api/fx":
                 core.set_fx(DB, data["currency"], float(data["rate"]),
                             data.get("date") or datetime.date.today().isoformat(), data.get("note", ""))
