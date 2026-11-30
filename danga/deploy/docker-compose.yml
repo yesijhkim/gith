@@ -6,7 +6,7 @@ services:
     container_name: danga
     restart: unless-stopped
     ports:
-      - "${PORT:-8765}:8765"
+      - "${PORT:-8795}:8765"        # 시놀로지 쪽 포트. 8765는 매입내역 프로그램이 이미 사용 → 단가는 8795
     environment:
       - DANGA_REPO=${DANGA_REPO}
       - DANGA_BRANCH=${DANGA_BRANCH}
