@@ -1,6 +1,9 @@
 """[시놀로지 도커 안에서 실행] 단가 프로그램을 항상 켜 두고, GitHub 의 최신 코드를 스스로 받아 바꿔 끼운다.
 - 10분마다 지정 브랜치의 최신 커밋을 확인 → 새 코드면 내려받아 테스트 실행 → 모두 통과할 때만 교체·재시작
   (테스트가 실패하면 기존 버전을 그대로 계속 돌린다)
+- 컨테이너 안에 기본 내장본(/srv/bundled, 설치 때 넣은 코드)이 있어 GitHub 에 못 닿아도 바로 켜진다
+- 단가 서버를 못 켜는 동안에는 같은 포트에 '상태 안내' 화면을 띄워 이유(deploy.log)를 보여 준다
+- 처음 받기 전에는 1분마다, 받은 뒤에는 CHECK_MINUTES 마다 확인
 - 서버가 죽으면 다시 켠다. 기록은 데이터 폴더의 deploy.log
 - 저장소가 비공개가 되면 데이터 폴더의 github_token 파일(읽기 전용 토큰)을 읽어 쓴다. 토큰은 화면·기록에 찍지 않는다.
 환경변수: DANGA_REPO(예: owner/repo), DANGA_BRANCH, DANGA_DATA, CHECK_MINUTES(기본 10), PORT(기본 8765)
@@ -15,6 +18,7 @@ DATA = os.environ.get("DANGA_DATA", "/data/danga")
 REL = os.environ.get("RELEASES", "/srv/releases")
 PORT = os.environ.get("PORT", "8765")
 EVERY = int(os.environ.get("CHECK_MINUTES", "10")) * 60
+BUNDLED = os.environ.get("BUNDLED", "/srv/bundled")
 
 
 def log(m):
@@ -76,10 +80,57 @@ def tests_pass(d):
     return True
 
 
+# ---------------------------------------------------------------- 상태 안내 화면 (단가 서버가 없을 때만)
+_status_srv = None
+
+
+def status_page_on():
+    global _status_srv
+    if _status_srv:
+        return
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class S(BaseHTTPRequestHandler):
+        def do_GET(self):
+            tail = []
+            for name, n in (("deploy.log", 25), ("server.log", 15)):
+                try:
+                    with open(os.path.join(DATA, name), encoding="utf-8") as f:
+                        tail += [f"--- {name} ---\n"] + f.readlines()[-n:]
+                except Exception:
+                    tail += [f"--- {name}: 없음 (데이터 폴더 {DATA} 연결 확인) ---\n"]
+            import html
+            body = ("<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=20><title>단가 프로그램 준비 중</title>"
+                    "<body style='font:15px system-ui,Malgun Gothic,sans-serif;max-width:900px;margin:24px auto;padding:0 16px'>"
+                    "<h2>단가 프로그램을 아직 켜지 못했습니다</h2><p>아래 기록의 마지막 줄이 이유입니다. 20초마다 새로 고칩니다.</p><pre style='white-space:pre-wrap;background:#f3f4f6;padding:12px'>"
+                    + html.escape("".join(tail)) + "</pre>").encode()
+            self.send_response(503); self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    try:
+        _status_srv = HTTPServer(("0.0.0.0", int(PORT)), S)
+        threading.Thread(target=_status_srv.serve_forever, daemon=True).start()
+        log("상태 안내 화면 켬(단가 서버 대기 중)")
+    except OSError as e:
+        log(f"상태 안내 화면을 켜지 못함: {e}")
+
+
+def status_page_off():
+    global _status_srv
+    if _status_srv:
+        _status_srv.shutdown(); _status_srv.server_close(); _status_srv = None
+
+
 def start(d, sha):
-    env = dict(os.environ, DANGA_HOST="0.0.0.0", DANGA_VERSION=f"{sha[:7]} ({BRANCH})")
-    log(f"서버 시작 {sha[:7]}")
-    return subprocess.Popen([sys.executable, "server.py", PORT], cwd=d, env=env)
+    status_page_off()                                    # 같은 포트를 단가 서버에 넘긴다
+    env = dict(os.environ, DANGA_HOST="0.0.0.0", DANGA_VERSION=f"{sha[:7]} ({BRANCH})" if sha != "내장본" else
+               "내장본 " + (open(os.path.join(d, "VERSION")).read().strip() if os.path.exists(os.path.join(d, "VERSION")) else ""))
+    log(f"서버 시작 {sha[:7] if sha != '내장본' else '내장본'}")
+    out = open(os.path.join(DATA, "server.log"), "a", encoding="utf-8") if os.path.isdir(DATA) else subprocess.DEVNULL
+    return subprocess.Popen([sys.executable, "server.py", PORT], cwd=d, env=env, stdout=out, stderr=subprocess.STDOUT)
 
 
 def cleanup(keep):
@@ -110,9 +161,16 @@ def step(state):
     except Exception as e:
         log(f"업데이트 확인 실패(기존 버전 계속): {e}")
     p = state.get("proc")
-    if p and p.poll() is not None and state.get("dir"):
-        log(f"서버가 멈춤(종료코드 {p.returncode}) → 다시 시작")
-        state["proc"] = start(state["dir"], state["sha"])
+    if p and p.poll() is not None:
+        log(f"서버가 멈춤(종료코드 {p.returncode})" + (" → 다시 시작" if state.get("dir") else ""))
+        state["proc"] = start(state["dir"], state["sha"]) if state.get("dir") else None
+        if state["proc"]:
+            time.sleep(3)
+            if state["proc"].poll() is not None:          # 켜자마자 또 멈추면(설정 오류 등) 안내 화면으로
+                log(f"서버가 바로 다시 멈춤(종료코드 {state['proc'].returncode}) — 데이터 폴더·설정 파일을 확인")
+                state["proc"] = None
+    if not state.get("proc"):
+        status_page_on()
     return state
 
 
@@ -124,9 +182,11 @@ def main():
     state = json.load(open(cf)) if os.path.exists(cf) else {}
     if state.get("dir") and os.path.exists(state["dir"]):   # GitHub 가 안 돼도 마지막 정상 버전으로 바로 시작
         state["proc"] = start(state["dir"], state["sha"])
+    elif os.path.exists(os.path.join(BUNDLED, "server.py")):  # 처음 설치: 내장본으로 바로 시작
+        state.update(dir=BUNDLED, sha="내장본", proc=start(BUNDLED, "내장본"))
     while True:
         step(state)
-        time.sleep(EVERY)
+        time.sleep(EVERY if state.get("sha") not in (None, "내장본") else 60)
 
 
 if __name__ == "__main__":

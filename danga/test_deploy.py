@@ -2,7 +2,7 @@
 import io, os, sys, tempfile, zipfile, subprocess, time, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "deploy"))
-os.environ.update(DANGA_REPO="o/r", DANGA_BRANCH="b", DANGA_DATA=tempfile.mkdtemp(), RELEASES=tempfile.mkdtemp())
+os.environ.update(PORT="0", BUNDLED=tempfile.mkdtemp(), DANGA_REPO="o/r", DANGA_BRANCH="b", DANGA_DATA=tempfile.mkdtemp(), RELEASES=tempfile.mkdtemp())
 import run_nas
 
 
