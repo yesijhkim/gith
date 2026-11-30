@@ -39,10 +39,11 @@
 ## 1단계. 설치 폴더 만들기 (5분)
 
 1. File Station 에서 `docker` 공유폴더 안에 **`danga`** 폴더를 만듭니다. → `/volume1/docker/danga`
-2. GitHub 의 저장소에서 `danga/deploy` 폴더의 파일 3개를 내려받아 이 폴더에 올립니다.
+2. GitHub 의 저장소에서 `danga/deploy` 폴더의 파일 4개를 내려받아 이 폴더에 올립니다. (`run_nas.py` 도 꼭 필요합니다)
    - `Dockerfile`
    - `docker-compose.yml`
    - `.env.example`
+   - `run_nas.py`
    - 받는 법: GitHub 에서 파일을 열고 오른쪽 위 **Download raw file**(아래 화살표) 버튼.
 
 ## 2단계. 설정 파일(.env) 만들기 (5분)
