@@ -1,2 +1,3 @@
 danga.db
 __pycache__/
+deploy/.env

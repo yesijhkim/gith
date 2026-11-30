@@ -1,0 +1,23 @@
+# 시놀로지 Container Manager > 프로젝트 > 생성 에서 이 폴더(deploy)를 고르면 된다.
+# 실제 경로·브랜치는 같은 폴더의 .env 에 적는다(.env.example 참고, .env 는 저장소에 올리지 않음).
+services:
+  danga:
+    build: .
+    container_name: danga
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8765}:8765"
+    environment:
+      - DANGA_REPO=${DANGA_REPO}
+      - DANGA_BRANCH=${DANGA_BRANCH}
+      - DANGA_DATA=/data/danga
+      - KAKAO_DB=/data/katalk/kakao.db
+      - BOT_DB=/data/maeip/bot.db
+      - CHECK_MINUTES=10
+    volumes:
+      - ${DANGA_DATA_DIR}:/data/danga          # 단가 데이터·설정 (AI업무\단가) — 읽고 씀
+      - ${KATALK_DIR}:/data/katalk:ro          # 카톡 수집 자료 — 읽기 전용
+      - ${MAEIP_DIR}:/data/maeip:ro            # 텔레그램(매입) 자료 — 읽기 전용
+      - danga_releases:/srv/releases
+volumes:
+  danga_releases:

@@ -18,12 +18,33 @@ def setting(key):
 
 
 def open_ro(path):
-    """읽기 전용으로 연다(쓰기 시도는 오류). 윈도우 공유경로(UNC)도 file: 주소로 안전하게 변환."""
+    """읽기 전용으로 연다(쓰기 시도는 오류). 윈도우 공유경로(UNC)도 file: 주소로 안전하게 변환.
+    다른 프로그램이 쓰는 중(WAL)이거나 읽기 전용 폴더라 바로 못 열면, 사본을 임시 폴더에 떠서 그 사본을 연다(원본은 건드리지 않음)."""
     if not path or not os.path.exists(path):
         raise FileNotFoundError(f"파일을 찾을 수 없습니다: {path}")
-    db = sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True, timeout=30)
+    try:
+        db = sqlite3.connect(pathlib.Path(path).as_uri() + "?mode=ro", uri=True, timeout=30)
+        db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchall()
+    except sqlite3.OperationalError:
+        db = sqlite3.connect(pathlib.Path(_fresh_copy(path)).as_uri() + "?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
     return db
+
+
+def _fresh_copy(path):
+    """원본(+ -wal)이 바뀌었을 때만 새로 복사하는 읽기용 사본."""
+    import hashlib, shutil, tempfile
+    d = os.path.join(tempfile.gettempdir(), "danga_ro_" + hashlib.sha1(path.encode()).hexdigest()[:10])
+    os.makedirs(d, exist_ok=True)
+    stamp = "|".join(str(os.path.getmtime(p)) for p in (path, path + "-wal") if os.path.exists(p))
+    mark = os.path.join(d, "stamp")
+    if not (os.path.exists(mark) and open(mark).read() == stamp):
+        for ext in ("", "-wal"):
+            if os.path.exists(path + ext):
+                shutil.copy2(path + ext, os.path.join(d, "copy.db" + ext))
+        with open(mark, "w") as f:
+            f.write(stamp)
+    return os.path.join(d, "copy.db")
 
 
 # ---------------------------------------------------------------- 상품명 3단계 (거래처 사종 <-> 현재 품명)

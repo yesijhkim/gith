@@ -1,9 +1,10 @@
 """단가 화면 서버. 실행: python3 server.py [포트]  -> http://localhost:8765  (표준 라이브러리만 사용)
-DANGA_HOST 로 접속 주소 변경(기본 127.0.0.1=이 컴퓨터만). 로그인 기능이 아직 없으므로 사내망에 열기 전에 반드시 접근 제한을 붙일 것."""
+DANGA_HOST 로 접속 주소 변경(기본 127.0.0.1=이 컴퓨터만, 시놀로지 도커에서는 0.0.0.0).
+로그인 필수(auth.py): 로그인 화면·로그인 API 말고는 모두 로그인해야 열린다. 기본값 설정·계정 관리는 관리자만."""
 import json, os, sys, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
-import core, sources, program_info_py
+import core, sources, program_info_py, auth
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 try:
@@ -17,7 +18,7 @@ DB.row_factory = lambda cur, row: {d[0]: v for d, v in zip(cur.description, row)
 
 def program_status():
     """제작 정보 화면 맨 위 '지금 상태' 칸 (요청마다 새로 확인)."""
-    st = {"공유폴더(데이터)": core.data_dir()}
+    st = {"배포 버전": os.environ.get("DANGA_VERSION", "직접 실행(배포기 아님)"), "공유폴더(데이터)": core.data_dir()}
     for name in ("danga.db", "margin_rules.json", "te_products.csv", "wechat.db"):
         st[name] = "있음" if os.path.exists(core.data_path(name)) else "없음"
     for key, label in (("kakao_db", "카톡 수집 DB"), ("bot_db", "텔레그램 DB")):
@@ -33,17 +34,50 @@ def program_status():
     return st
 
 
+PUBLIC = ("/login", "/api/login", "/api/setup")
+ADMIN_POST = ("/api/settings", "/api/fx", "/api/users", "/api/users/remove")   # 기본값·환율·계정은 관리자만
+
+
 class H(BaseHTTPRequestHandler):
-    def _send(self, obj, code=200, ctype="application/json"):
+    user = None
+
+    def _gate(self, path):
+        """로그인 확인. 통과하면 True, 막았으면 응답을 보내고 False."""
+        if path in PUBLIC:
+            return True
+        w = auth.who(self.headers.get("Cookie"))
+        if not w:
+            if path.startswith("/api/") or path.startswith("/program-info/"):
+                self._send({"error": "로그인이 필요합니다", "login": True}, 401)
+            else:
+                self.send_response(302); self.send_header("Location", "/login"); self.end_headers()
+            return False
+        self.user = w
+        return True
+
+    def _send(self, obj, code=200, ctype="application/json", headers=None):
         body = obj.encode() if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False).encode()
         self.send_response(code)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Type", ctype + "; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers(); self.wfile.write(body)
 
     def do_GET(self):
         u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        if not self._gate(u.path):
+            return
         try:
+            if u.path == "/login":
+                return self._send(auth.login_page(), ctype="text/html")
+            if u.path == "/api/me":
+                return self._send({"name": self.user[0], "role": self.user[1]})
+            if u.path == "/api/users":
+                if self.user[1] != "admin":
+                    return self._send({"error": "관리자만 볼 수 있습니다"}, 403)
+                return self._send(auth.list_users())
             pi = program_info_py.handle(u.path, HERE, program_status)   # 오른쪽 위 '제작 정보' (모든 프로그램 기본 규정)
             if pi:
                 return self._send(pi[0], ctype=pi[1])
@@ -80,13 +114,40 @@ class H(BaseHTTPRequestHandler):
             self._send({"error": str(e)}, 400)
 
     def do_POST(self):
+        path = urlparse(self.path).path
+        if not self._gate(path):
+            return
         try:
             data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-            if self.path == "/api/calc":
+            ip = self.client_address[0]
+            if path == "/api/setup":                       # 계정이 하나도 없을 때만: 첫 관리자 만들기
+                if auth.has_users():
+                    return self._send({"error": "이미 설정되었습니다. 로그인하세요."}, 403)
+                auth.add_user(data.get("name"), data.get("password"), "admin")
+                return self._send({"ok": True}, headers={"Set-Cookie": auth.cookie(auth.login(data["name"], data["password"], ip))})
+            if path == "/api/login":
+                try:
+                    tok = auth.login(data.get("name"), data.get("password"), ip)
+                except PermissionError as e:
+                    return self._send({"error": str(e)}, 401)
+                return self._send({"ok": True}, headers={"Set-Cookie": auth.cookie(tok)})
+            if path == "/api/logout":
+                auth.logout(self.user[2])
+                return self._send({"ok": True}, headers={"Set-Cookie": auth.COOKIE + "=; Path=/; Max-Age=0"})
+            if path in ADMIN_POST and self.user[1] != "admin":
+                return self._send({"error": "관리자만 할 수 있습니다"}, 403)
+            if path == "/api/users":
+                auth.add_user(data.get("name"), data.get("password"), data.get("role", "staff"))
+                return self._send({"ok": True})
+            if path == "/api/users/remove":
+                auth.remove_user(data.get("name"))
+                return self._send({"ok": True})
+            if path == "/api/calc":
                 return self._send(core.calculate(data))
-            if self.path == "/api/save":
+            if path == "/api/save":
+                data["meta"]["note"] = ((data["meta"].get("note") or "") + f" [작성:{self.user[0]}]").strip()
                 return self._send(core.save_quote(DB, data["p"], data["meta"]))
-            if self.path == "/api/settings":   # 부가세/운송료/가산계수 기본값 변경
+            if path == "/api/settings":   # 부가세/운송료/가산계수 기본값 변경
                 r = core.load_rules()
                 for k in ("RMB", "PUND", "USD_LCL", "USD_FCL"):
                     if k in data.get("vat_default", {}): r["vat_default"][k] = float(data["vat_default"][k])
@@ -94,7 +155,7 @@ class H(BaseHTTPRequestHandler):
                     if data.get(k) not in (None, ""): r[k] = float(data[k])
                 json.dump(r, open(core.rules_path(), "w", encoding="utf-8"), ensure_ascii=False, indent=2)
                 return self._send({"ok": True})
-            if self.path == "/api/fx":
+            if path == "/api/fx":
                 core.set_fx(DB, data["currency"], float(data["rate"]),
                             data.get("date") or datetime.date.today().isoformat(), data.get("note", ""))
                 return self._send({"ok": True})

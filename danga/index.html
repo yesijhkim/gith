@@ -18,6 +18,7 @@ th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;white-
 </style></head><body><main>
 <div id="pi-slot" style="text-align:right;margin:-6px 0 4px"></div>
 <div class="row" style="margin-bottom:10px"><h1 style="margin:0;flex:1">매출단가 산정</h1>
+ <div class="hint" id="me" style="align-self:center;white-space:nowrap"></div>
  <div style="width:210px"><label>내부용 · 부가세 구분</label><select id="topVat"><option value="10">부가세 10% (기본)</option><option value="18">부가세 18%</option></select></div></div>
 <div class="card"><h2>1. 상품 · 거래처</h2><div class="grid">
  <div><label>거래처</label><input id="customer" list="custs" placeholder="거래처 이름"></div>
@@ -64,6 +65,13 @@ th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;white-
  <div><label>달러 가산계수</label><input id="s_up" type="number" step="any"></div>
  <div><label>&nbsp;</label><button onclick="saveSettings()">기본값 저장</button></div></div></div>
 
+<div class="card admin" hidden><h2>직원 계정 <span class="hint">— 관리자만 보입니다. 비밀번호는 8자 이상</span></h2><div class="grid">
+ <div><label>이름</label><input id="u_name" autocomplete="off"></div>
+ <div><label>비밀번호</label><input id="u_pw" type="password" autocomplete="new-password"></div>
+ <div><label>권한</label><select id="u_role"><option value="staff">직원</option><option value="admin">관리자</option></select></div>
+ <div><label>&nbsp;</label><button onclick="addUser()">계정 추가</button></div></div>
+ <div class="scroll"><table id="ut"></table></div></div>
+
 <div class="card"><h2>환율 변경창 <span class="hint">— 지정한 날짜부터 그 환율로 계산됩니다</span></h2><div class="grid">
  <div><label>통화</label><select id="fxc"><option>CNY</option><option>USD</option></select></div>
  <div><label>새 환율</label><input id="fxr" type="number" step="any"></div>
@@ -79,7 +87,8 @@ th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;white-
 const $=id=>document.getElementById(id),num=v=>v===''||v==null?null:Number(v);
 let last=null,t=null,vatTouched=false,MG=[],VD={};
 const mname=c=>{const m=MG.find(x=>x.code==c);return m?`${m.name}(${m.code})`:(c||'')};
-async function api(u,b){const r=await fetch(u,b?{method:'POST',body:JSON.stringify(b)}:{});return r.json()}
+async function api(u,b){const r=await fetch(u,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{});
+ if(r.status==401){location.href='/login';return {error:'로그인이 필요합니다'}}return r.json()}
 const isUsd=()=>$('route').value.startsWith('USD');
 const vatDef=()=>VD[$('route').value]??(isUsd()?10:18);
 function payload(){return{route:$('route').value,customer:$('customer').value,cost_krw:num($('cost_krw').value),usd:num($('usd').value),
@@ -149,6 +158,14 @@ $('product').addEventListener('change',onProduct);$('cust_name').addEventListene
 $('route').onchange=()=>{vatTouched=false;$('vat_pct').value='';setVatDefault();sched()};
 function setVatDefault(){const d=vatDef();$('vat_pct').placeholder=d;$('vatSel').value=[10,18].includes(d)?String(d):'x'}
 ['customer','cost_krw','usd','old_fx','new_fx','usd_uplift','margin_pct','vat_pct','freight'].forEach(i=>$(i).addEventListener('input',()=>{if(i=='vat_pct')$('vatSel').value='x';sched()}));
+async function addUser(){const r=await api('/api/users',{name:$('u_name').value,password:$('u_pw').value,role:$('u_role').value});
+ if(r.error){alert(r.error);return}$('u_name').value='';$('u_pw').value='';userList()}
+async function delUser(i){const n=window.USERS[i].name;if(!confirm(n+' 계정을 지울까요?'))return;const r=await api('/api/users/remove',{name:n});if(r.error)alert(r.error);userList()}
+async function userList(){const rows=await api('/api/users');if(rows.error)return;window.USERS=rows;$('ut').innerHTML='<tr><th>이름</th><th>권한</th><th>만든 날</th><th></th></tr>'+
+ rows.map((u,i)=>`<tr><td>${esc(u.name)}</td><td>${u.role=='admin'?'관리자':'직원'}</td><td>${esc(u.created)}</td><td><button class="sec" onclick="delUser(${i})">지우기</button></td></tr>`).join('')}
+async function logout(){await api('/api/logout',{});location.href='/login'}
+(async()=>{const me=await api('/api/me');if(me.name){$('me').innerHTML=`${esc(me.name)} (${me.role=='admin'?'관리자':'직원'}) · <a href="#" onclick="logout();return false">로그아웃</a>`;
+ if(me.role=='admin'){document.querySelectorAll('.admin').forEach(e=>e.hidden=false);userList()}else{['topVat','fxr','fxd','s_rmb','s_lcl','s_fcl','s_frt','s_up'].forEach(i=>$(i)&&($(i).disabled=true))}}})();
 (async()=>{const r=await api('/api/rules');$('custs').innerHTML=r.customers.map(c=>`<option>${c}</option>`).join('');
  MG=r.managers;VD=r.vat_default;$('manager').innerHTML='<option value="">(선택)</option>'+MG.map(m=>`<option value="${m.code}">${m.name} (${m.code} · ${m.room})</option>`).join('');
  $('topVat').value=String(VD.RMB);$('s_rmb').value=VD.RMB;$('s_lcl').value=VD.USD_LCL;$('s_fcl').value=VD.USD_FCL;

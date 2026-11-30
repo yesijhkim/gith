@@ -105,7 +105,7 @@ CREATE TABLE IF NOT EXISTS quote_history(
 
 
 def connect(path):
-    db = sqlite3.connect(path, timeout=30)   # 공유폴더 DB: 잠금 대기 30초
+    db = sqlite3.connect(path, timeout=30, check_same_thread=False)   # 잠금 대기 30초. 서버는 요청을 하나씩 처리
     db.executescript(SCHEMA)
     return db
 
