@@ -6,6 +6,7 @@
 ## 시놀로지 도커에서 항상 켜 두기 (권장)
 `deploy/` 폴더: Container Manager > 프로젝트 > 생성 → 이 폴더 선택. `.env.example` 을 `.env` 로 복사해 경로·브랜치를 적는다.
 시놀로지 쪽 포트는 **8795**(8765는 매입내역 프로그램이 사용 중). 컨테이너가 10분마다 GitHub 최신 코드를 받아 **테스트가 통과할 때만** 교체·재시작한다. 첫 접속 때 관리자 계정을 만든다.
+따라 하기 쉬운 단계별 설치 순서: [`deploy/INSTALL_SYNOLOGY.md`](deploy/INSTALL_SYNOLOGY.md)
 
 ## 데이터 저장 규정
 모든 데이터(DB, 마진·환율·부가세 설정, 상품 담당자표)는 **회사 공유폴더(AI업무)** 에 저장한다.
@@ -34,4 +35,4 @@
 내용은 `PROGRAM_INFO.md` 를 그때그때 읽어 보여 주므로, 프로그램을 고칠 때 이 파일의 7절(변경 결과 기록)도 반드시 함께 고친다.
 
 ## 테스트
-`python3 test_core.py && python3 test_kakao.py && python3 test_sources.py && python3 test_wechat.py && python3 test_program_info.py` (임시 폴더와 예시 설정을 사용하므로 공유폴더를 건드리지 않는다)
+`python3 test_core.py && python3 test_kakao.py && python3 test_sources.py && python3 test_wechat.py && python3 test_program_info.py && python3 test_auth.py && python3 test_deploy.py` (임시 폴더와 예시 설정을 사용하므로 공유폴더를 건드리지 않는다)
