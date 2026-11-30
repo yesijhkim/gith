@@ -159,7 +159,7 @@ def step(state):
                 state["failed"] = sha                    # 같은 실패 커밋은 다시 받지 않음(다음 커밋을 기다림)
                 log("테스트 실패 → 기존 버전 유지")
     except Exception as e:
-        log(f"업데이트 확인 실패(기존 버전 계속): {e}")
+        log(f"GitHub 에서 코드를 받지 못함" + (" — 지금 버전 계속" if state.get("proc") else " — 1분 뒤 다시 시도") + f": {e}")
     p = state.get("proc")
     if p and p.poll() is not None:
         log(f"서버가 멈춤(종료코드 {p.returncode})" + (" → 다시 시작" if state.get("dir") else ""))
@@ -189,5 +189,19 @@ def main():
         time.sleep(EVERY if state.get("sha") not in (None, "내장본") else 60)
 
 
+def bundle():
+    """도커 빌드 때 한 번: 최신 코드를 내장본(/srv/bundled)으로 넣는다. 실패해도 빌드는 계속(실행 때 다시 시도)."""
+    try:
+        sha = latest_sha()
+        d = fetch(sha)
+        shutil.rmtree(BUNDLED, ignore_errors=True)
+        shutil.copytree(d, BUNDLED)
+        with open(os.path.join(BUNDLED, "VERSION"), "w") as f:
+            f.write(f"{sha[:7]} ({BRANCH})")
+        print(f"내장본 넣음: {sha[:7]}")
+    except Exception as e:
+        print(f"내장본을 넣지 못함(실행 때 다시 받음): {e}")
+
+
 if __name__ == "__main__":
-    main()
+    bundle() if "--bundle" in sys.argv else main()

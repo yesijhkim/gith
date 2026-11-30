@@ -2,7 +2,11 @@
 # 실제 경로·브랜치는 같은 폴더의 .env 에 적는다(.env.example 참고, .env 는 저장소에 올리지 않음).
 services:
   danga:
-    build: .
+    build:
+      context: .
+      args:                                   # 빌드 때 내장본으로 넣을 코드
+        - DANGA_REPO=${DANGA_REPO}
+        - DANGA_BRANCH=${DANGA_BRANCH}
     container_name: danga
     restart: unless-stopped
     ports:

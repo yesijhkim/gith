@@ -41,6 +41,6 @@ class T(unittest.TestCase):
         run_nas.latest_sha = boom
         st = run_nas.step({"sha": "c" * 40, "dir": "/x"})
         self.assertEqual(st["sha"], "c" * 40)
-        self.assertIn("기존 버전 계속", open(os.path.join(os.environ["DANGA_DATA"], "deploy.log"), encoding="utf-8").read())
+        self.assertIn("GitHub 에서 코드를 받지 못함", open(os.path.join(os.environ["DANGA_DATA"], "deploy.log"), encoding="utf-8").read())
 
 unittest.main()
