@@ -4,7 +4,7 @@ DANGA_HOST 로 접속 주소 변경(기본 127.0.0.1=이 컴퓨터만, 시놀로
 import json, os, sys, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse, parse_qs
-import core, sources, program_info_py, auth
+import core, sources, program_info_py, auth, quick
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 try:
@@ -144,6 +144,8 @@ class H(BaseHTTPRequestHandler):
                 return self._send({"ok": True})
             if path == "/api/calc":
                 return self._send(core.calculate(data))
+            if path == "/api/quick":                       # 맨 아래 '단가 계산하기' 칸
+                return self._send(quick.run(data))
             if path == "/api/save":
                 data["meta"]["note"] = ((data["meta"].get("note") or "") + f" [작성:{self.user[0]}]").strip()
                 return self._send(core.save_quote(DB, data["p"], data["meta"]))
