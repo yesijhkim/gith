@@ -239,6 +239,28 @@ def manager_of(db, product):
     return (r["manager"] if isinstance(r, dict) else r[0]) if r else None
 
 
+def find_manager(db, name):
+    """품명으로 담당자 찾기(화면의 상품별 '담당' 칸). 순서: 그대로 일치 -> 띄어쓰기·기호 무시 일치
+    -> 상품표의 품명(3자 이상)이 글 속에 들어 있으면 가장 긴 것. 못 찾으면 None."""
+    import re
+    name = (name or "").strip()
+    if not name:
+        return None
+    m = manager_of(db, name)
+    if m:
+        return m
+    n = lambda s: re.sub(r"[\s\-_·]", "", s or "").lower()
+    key, best = n(name), None
+    for r in db.execute("SELECT product, manager FROM product_manager"):
+        p, code = (r["product"], r["manager"]) if isinstance(r, dict) else r
+        k = n(p)
+        if k == key:
+            return code
+        if len(k) >= 3 and k in key and (best is None or len(k) > best[0]):
+            best = (len(k), code)
+    return best[1] if best else None
+
+
 def set_manager(db, product, code):
     db.execute("INSERT INTO product_manager VALUES(?,?) ON CONFLICT(product) DO UPDATE SET manager=excluded.manager",
                (product.strip(), code))

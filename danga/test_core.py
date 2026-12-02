@@ -80,6 +80,14 @@ class T(unittest.TestCase):
         core.save_quote(db, dict(route="RMB", customer="A", cost_krw=1000, old_fx=200, new_fx=200),
                         {"product": "Zed", "manager": "DK"})
         self.assertEqual(core.manager_of(db, "zed"), "DK")   # 대소문자 무시, 기억됨
+    def test_find_manager(self):
+        db = core.connect(":memory:")
+        core.set_manager(db, "N66 70D", "TE")
+        core.set_manager(db, "N66 70D 汗布", "JM")
+        self.assertEqual(core.find_manager(db, "n66-70d"), "TE")              # 띄어쓰기·기호 무시
+        self.assertEqual(core.find_manager(db, "N66 70D 汗布 单价"), "JM")     # 글 속 품명, 가장 긴 것
+        self.assertIsNone(core.find_manager(db, "POLY 150D"))
+        self.assertIsNone(core.find_manager(db, ""))
     def test_excel_rmb(self):  # 엑셀 단가계산식 시트 값과 일치
         r = core.rmb_route(17250, 200, 200, 1.11)
         self.assertAlmostEqual(r["ex_vat"], 23347.5); self.assertAlmostEqual(r["inc_vat"], 27550.05)
