@@ -108,6 +108,8 @@ th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;white-
 const $=id=>document.getElementById(id),num=v=>v===''||v==null?null:Number(v);
 let last=null,t=null,vatTouched=false,MG=[],VD={};
 const mname=c=>{const m=MG.find(x=>x.code==c);return m?`${m.name}(${m.code})`:(c||'')};
+const mtag=c=>c?esc(mname(c)):'<span class="hint">미지정</span>';
+function mpick(i,c){return `<select onchange="qMgr(${i},this.value)" style="width:auto;padding:2px 4px"><option value="">미지정</option>${MG.map(m=>`<option value="${m.code}"${m.code==c?' selected':''}>${esc(m.name)}(${m.code})</option>`).join('')}</select>`}
 async function api(u,b){const r=await fetch(u,b?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{});
  if(r.status==401){location.href='/login';return {error:'로그인이 필요합니다'}}return r.json()}
 const isUsd=()=>$('route').value.startsWith('USD');
@@ -141,8 +143,8 @@ async function loadCands(){const p=$('product').value.trim()||$('cust_name').val
  const d=await api('/api/candidates?product='+encodeURIComponent(p));if(d.error){$('candMsg').textContent=d.error;return}
  const rows=d.rows;window.CANDS=rows;
  $('candMsg').innerHTML=(rows.length?'맨 위가 가장 최근입니다. 출처를 확인하세요. 카톡 매출은 보낸 거래처 마진으로 역산한 매입원가, 텔레그램 단가방·위챗은 매입 단가입니다.':'이 상품의 단가 이력이 없습니다. 매입가를 직접 입력하세요.')+d.warnings.map(w=>`<br><span class="tag">⚠ ${esc(w)}</span>`).join('');
- $('ct').innerHTML=rows.length?'<tr><th>출처</th><th>일시</th><th>거래처</th><th>품명 · 혼용률</th><th>단가</th><th>역산 마진</th><th>매입원가</th><th></th></tr>'+
- rows.map((r,i)=>`<tr><td>${esc(r.source)}</td><td>${esc(r.ts)}${i==0?' ★최신':''}</td><td>${esc(r.customer)}</td><td>${esc(r.product)} ${esc(r.comp)}</td><td>${esc(r.detail)}</td><td>${r.margin_used==null?'-':r.margin_used+'%'}${r.ambiguous?' ⚠불확실':''}</td><td>${r.cost_krw==null?'-':Math.round(r.cost_krw).toLocaleString()}</td><td><button class="sec" onclick="useCand(${i})">이 원가로</button></td></tr>`).join(''):''}
+ $('ct').innerHTML=rows.length?'<tr><th>출처</th><th>일시</th><th>거래처</th><th>품명 · 혼용률</th><th>담당</th><th>단가</th><th>역산 마진</th><th>매입원가</th><th></th></tr>'+
+ rows.map((r,i)=>`<tr><td>${esc(r.source)}</td><td>${esc(r.ts)}${i==0?' ★최신':''}</td><td>${esc(r.customer)}</td><td>${esc(r.product)} ${esc(r.comp)}</td><td>${mtag(r.manager)}</td><td>${esc(r.detail)}</td><td>${r.margin_used==null?'-':r.margin_used+'%'}${r.ambiguous?' ⚠불확실':''}</td><td>${r.cost_krw==null?'-':Math.round(r.cost_krw).toLocaleString()}</td><td><button class="sec" onclick="useCand(${i})">이 원가로</button></td></tr>`).join(''):''}
 async function nowFx(cur){const f=await api(`/api/fx?currency=${cur}&date=${new Date().toISOString().slice(0,10)}`);
  if(f.rate)$('new_fx').value=f.rate;else $('err').textContent=`${cur} 현재 환율이 지정돼 있지 않습니다. 환율 변경창에서 지정하세요.`}
 async function useCand(i){const c=window.CANDS[i];
@@ -199,14 +201,16 @@ async function qCalc(){const text=$('q_text').value;if(!text.trim()){$('q_t').in
  const r=await api('/api/quick',{text,default_cur:$('q_cur').value,usd_mode:$('q_mode').value,cny_fx:num($('q_cny').value),usd_fx:num($('q_usd').value),
   customer:$('q_customer').value.trim(),margin_pct:num($('q_margin').value),vat_pct:num($('q_vat').value),freight:num($('q_frt').value),
   sell_cur:sc,vat_mode:$('q_vm').value,unit:$('q_unit').value,overrides:qOv});
- if(r.error){$('q_err').textContent=r.error;return}
+ if(r.error){$('q_err').textContent=r.error;return}QROWS=r.rows;
  const errs=[...new Set(r.rows.filter(x=>x.error).map(x=>x.error))];$('q_err').textContent=errs.length?'⚠ '+errs.join(' · '):(r.rows.length?'':'금액을 찾지 못했습니다. 한 줄에 품명과 금액을 같이 적어 주세요.');
  const m=r.rows.find(x=>x.margin_pct!=null);$('q_mHint').textContent=m&&$('q_margin').value===''?`(적용 ${m.margin_pct}%)`:'';
  const f=(x,k)=>x[k]==null?'-':(sc=='USD'&&k.startsWith('usd')?'$'+x[k].toFixed(2):Math.round(x[k]).toLocaleString());
- $('q_t').innerHTML='<tr><th>품명</th><th>매입가</th><th>매입 통화</th><th>원가(원)</th><th>마진</th><th>별도</th><th>포함</th></tr>'+r.rows.map((x,i)=>
-  `<tr><td>${esc(x.name)}</td><td>${x.price.toLocaleString()}</td><td><select onchange="qOv[${i}]=this.value;qCalc()" style="width:auto;padding:2px 4px">${['RMB','KRW','USD'].map(c=>`<option value="${c}"${c==x.cur?' selected':''}>${CUR[c]}</option>`).join('')}</select>${x.cur_auto?'':' <span class="hint">기본</span>'}${x.cur=='USD'?' '+esc(x.route?.slice(4)||''):''}</td>`+
+ $('q_t').innerHTML='<tr><th>품명</th><th>담당</th><th>매입가</th><th>매입 통화</th><th>원가(원)</th><th>마진</th><th>별도</th><th>포함</th></tr>'+r.rows.map((x,i)=>
+  `<tr><td>${esc(x.name)}</td><td>${mpick(i,x.manager)}</td><td>${x.price.toLocaleString()}</td><td><select onchange="qOv[${i}]=this.value;qCalc()" style="width:auto;padding:2px 4px">${['RMB','KRW','USD'].map(c=>`<option value="${c}"${c==x.cur?' selected':''}>${CUR[c]}</option>`).join('')}</select>${x.cur_auto?'':' <span class="hint">기본</span>'}${x.cur=='USD'?' '+esc(x.route?.slice(4)||''):''}</td>`+
   (x.error?`<td colspan="4" class="tag">${esc(x.error)}</td>`:`<td>${f(x,'cost_krw')}</td><td>${x.margin_pct}%</td><td>${sc=='USD'?f(x,'usd_ex'):f(x,'price_ex')}</td><td>${sc=='USD'?f(x,'usd_inc'):f(x,'price_inc')}</td>`)+'</tr>').join('');
  $('q_out').value=r.text}
+let QROWS=[];
+async function qMgr(i,c){const x=QROWS[i];if(!x||!c)return;const r=await api('/api/manager',{product:x.name,manager:c});$('q_err').textContent=r.error?'⚠ '+r.error:''}
 function qCopy(){const t=$('q_out');t.select();if(navigator.clipboard)navigator.clipboard.writeText(t.value).catch(()=>document.execCommand('copy'));else document.execCommand('copy')}
 function qClear(){$('q_text').value='';qOv={};qCalc()}
 $('q_text').addEventListener('input',()=>{qOv={};qSched()});

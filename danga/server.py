@@ -91,7 +91,11 @@ class H(BaseHTTPRequestHandler):
                                    "freight": r["freight_kg"], "uplift": r["usd_uplift"], "managers": r["managers"]})
             if u.path == "/api/candidates":
                 fr = float(q["freight"]) if q.get("freight") else None
-                return self._send(sources.candidates(q.get("product", ""), core.load_rules(), fr))
+                c = sources.candidates(q.get("product", ""), core.load_rules(), fr)
+                mine = core.find_manager(DB, q.get("product", ""))      # 상품별 담당 칸: 위챗 방 담당 > 상품표 > 찾은 상품
+                for r in c["rows"]:
+                    r["manager"] = r.get("manager") or core.find_manager(DB, r.get("product")) or mine
+                return self._send(c)
             if u.path == "/api/pref":
                 return self._send({"vat_mode": sources.last_vat_pref(q.get("customer", ""))})
             if u.path == "/api/manager":
@@ -145,7 +149,18 @@ class H(BaseHTTPRequestHandler):
             if path == "/api/calc":
                 return self._send(core.calculate(data))
             if path == "/api/quick":                       # 맨 아래 '단가 계산하기' 칸
-                return self._send(quick.run(data))
+                res = quick.run(data)
+                for r in res["rows"]:
+                    r["manager"] = core.find_manager(DB, r.get("name"))     # 품목마다 담당자(상품표)
+                return self._send(res)
+            if path == "/api/manager":                     # 품목 담당자 지정(상품표에 기억)
+                if not (data.get("product") or "").strip():
+                    return self._send({"error": "품명이 없습니다"}, 400)
+                codes = [m["code"] for m in core.load_rules()["managers"]]
+                if data.get("manager") not in codes:
+                    return self._send({"error": "담당자를 고르세요"}, 400)
+                core.set_manager(DB, data["product"], data["manager"])
+                return self._send({"ok": True})
             if path == "/api/save":
                 data["meta"]["note"] = ((data["meta"].get("note") or "") + f" [작성:{self.user[0]}]").strip()
                 return self._send(core.save_quote(DB, data["p"], data["meta"]))
