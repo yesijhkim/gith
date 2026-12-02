@@ -82,6 +82,27 @@ th,td{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;white-
 <div class="card"><h2>이력 조회 <span class="hint">— 위 거래처·상품 칸 값으로 검색 (비우면 전체)</span></h2>
  <div class="row"><button class="sec" onclick="hist('customer')">이 거래처 이력</button><button class="sec" onclick="hist('product')">이 상품의 모든 거래처 이력</button></div>
  <div class="scroll"><table id="ht"></table></div></div>
+<div class="card" id="quick"><h2>단가 계산하기 <span class="hint">— 위챗으로 받은 단가 글을 그대로 붙여넣으면 거래처 단가로 바꿔 카톡용 문구를 만듭니다</span></h2>
+ <label>위챗에서 받은 단가 (한 줄에 한 품목, 금액 없는 줄은 다음 줄의 품명으로 봅니다)</label>
+ <textarea id="q_text" rows="6" placeholder="예)&#10;N66 70D 汗布 单价 23.5元/kg&#10;POLY 150D $3.2 FCL&#10;국내원단 12,500원"></textarea>
+ <div class="grid" style="margin-top:8px">
+  <div><label>매입 통화 (표시 없는 줄)</label><select id="q_cur"><option value="RMB">위안 (RMB)</option><option value="KRW">원화 (KRW)</option><option value="USD">달러 (USD)</option></select></div>
+  <div><label>달러 매입 구분</label><select id="q_mode"><option value="FCL">FCL</option><option value="LCL">LCL</option></select></div>
+  <div><label>위안 환율</label><input id="q_cny" type="number" step="any"></div>
+  <div><label>달러 환율</label><input id="q_usd" type="number" step="any"></div>
+  <div><label>거래처</label><input id="q_customer" list="custs" placeholder="비우면 기본 마진"></div>
+  <div><label>마진율 (%) <span id="q_mHint" class="hint"></span></label><input id="q_margin" type="number" step="any" placeholder="거래처 기본"></div>
+  <div><label>부가세 (%)</label><input id="q_vat" type="number" step="any" placeholder="기본값"></div>
+  <div><label>운송료 KG당 (원)</label><input id="q_frt" type="number" step="any" placeholder="위안·LCL 기본 / 원화 0"></div>
+  <div><label>거래처에 줄 통화</label><select id="q_sell"><option value="KRW">원화 (원)</option><option value="USD">달러 ($)</option></select></div>
+  <div><label>표기</label><select id="q_vm"><option value="ex">부가세 별도</option><option value="inc">부가세 포함</option><option value="both">둘 다</option></select></div>
+  <div><label>단위 (글에 없을 때)</label><select id="q_unit"><option>KG</option><option>YD</option><option>M</option></select></div>
+ </div>
+ <div id="q_err" class="tag" style="margin-top:6px"></div>
+ <div class="scroll"><table id="q_t"></table></div>
+ <label style="margin-top:10px">카톡에 붙여넣을 문구 (고쳐 써도 됩니다)</label><textarea id="q_out" rows="6"></textarea>
+ <div class="row" style="margin-top:6px"><button onclick="qCopy()">카톡용 문구 복사</button><button class="sec" onclick="qClear()">지우기</button></div>
+</div>
 </main>
 <script>
 const $=id=>document.getElementById(id),num=v=>v===''||v==null?null:Number(v);
@@ -170,4 +191,25 @@ async function logout(){await api('/api/logout',{});location.href='/login'}
  MG=r.managers;VD=r.vat_default;$('manager').innerHTML='<option value="">(선택)</option>'+MG.map(m=>`<option value="${m.code}">${m.name} (${m.code} · ${m.room})</option>`).join('');
  $('topVat').value=String(VD.RMB);$('s_rmb').value=VD.RMB;$('s_lcl').value=VD.USD_LCL;$('s_fcl').value=VD.USD_FCL;
  $('s_frt').value=r.freight;$('s_up').value=r.uplift;$('freight').placeholder=r.freight;$('usd_uplift').placeholder=r.uplift;$('fxd').value=new Date().toISOString().slice(0,10);$('qdate').value=$('fxd').value;setVatDefault();layout();fxList()})();
+// ---- 단가 계산하기 (맨 아래) ----
+let qOv={},qT=null;const CUR={RMB:'위안',KRW:'원화',USD:'달러'};
+function qSched(){clearTimeout(qT);qT=setTimeout(qCalc,200)}
+async function qCalc(){const text=$('q_text').value;if(!text.trim()){$('q_t').innerHTML='';$('q_out').value='';$('q_err').textContent='';return}
+ const sc=$('q_sell').value;
+ const r=await api('/api/quick',{text,default_cur:$('q_cur').value,usd_mode:$('q_mode').value,cny_fx:num($('q_cny').value),usd_fx:num($('q_usd').value),
+  customer:$('q_customer').value.trim(),margin_pct:num($('q_margin').value),vat_pct:num($('q_vat').value),freight:num($('q_frt').value),
+  sell_cur:sc,vat_mode:$('q_vm').value,unit:$('q_unit').value,overrides:qOv});
+ if(r.error){$('q_err').textContent=r.error;return}
+ const errs=[...new Set(r.rows.filter(x=>x.error).map(x=>x.error))];$('q_err').textContent=errs.length?'⚠ '+errs.join(' · '):(r.rows.length?'':'금액을 찾지 못했습니다. 한 줄에 품명과 금액을 같이 적어 주세요.');
+ const m=r.rows.find(x=>x.margin_pct!=null);$('q_mHint').textContent=m&&$('q_margin').value===''?`(적용 ${m.margin_pct}%)`:'';
+ const f=(x,k)=>x[k]==null?'-':(sc=='USD'&&k.startsWith('usd')?'$'+x[k].toFixed(2):Math.round(x[k]).toLocaleString());
+ $('q_t').innerHTML='<tr><th>품명</th><th>매입가</th><th>매입 통화</th><th>원가(원)</th><th>마진</th><th>별도</th><th>포함</th></tr>'+r.rows.map((x,i)=>
+  `<tr><td>${esc(x.name)}</td><td>${x.price.toLocaleString()}</td><td><select onchange="qOv[${i}]=this.value;qCalc()" style="width:auto;padding:2px 4px">${['RMB','KRW','USD'].map(c=>`<option value="${c}"${c==x.cur?' selected':''}>${CUR[c]}</option>`).join('')}</select>${x.cur_auto?'':' <span class="hint">기본</span>'}${x.cur=='USD'?' '+esc(x.route?.slice(4)||''):''}</td>`+
+  (x.error?`<td colspan="4" class="tag">${esc(x.error)}</td>`:`<td>${f(x,'cost_krw')}</td><td>${x.margin_pct}%</td><td>${sc=='USD'?f(x,'usd_ex'):f(x,'price_ex')}</td><td>${sc=='USD'?f(x,'usd_inc'):f(x,'price_inc')}</td>`)+'</tr>').join('');
+ $('q_out').value=r.text}
+function qCopy(){const t=$('q_out');t.select();if(navigator.clipboard)navigator.clipboard.writeText(t.value).catch(()=>document.execCommand('copy'));else document.execCommand('copy')}
+function qClear(){$('q_text').value='';qOv={};qCalc()}
+$('q_text').addEventListener('input',()=>{qOv={};qSched()});
+['q_cur','q_mode','q_cny','q_usd','q_customer','q_margin','q_vat','q_frt','q_sell','q_vm','q_unit'].forEach(i=>$(i).addEventListener('input',qSched));
+(async()=>{const d=new Date().toISOString().slice(0,10);for(const [c,id] of [['CNY','q_cny'],['USD','q_usd']]){const f=await api(`/api/fx?currency=${c}&date=${d}`);if(f.rate)$(id).value=f.rate}})();
 </script><script src="/program-info.js" defer></script></body></html>
