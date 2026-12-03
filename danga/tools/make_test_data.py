@@ -24,6 +24,11 @@ INSERT INTO our_replies VALUES(3,'m3','r2','구간업체B','2026-11-25 09:30','�
 INSERT INTO our_replies VALUES(4,'m4','r2','구간업체B','2026-11-26 09:30','ZZZ999','C/N',30000,'');
 -- 사종(거래처가 부르는 이름) <-> 현재 품명
 INSERT INTO item_map VALUES('구간업체B','고객품명X','ABC123','W/N(70/30)','2026-11-02','확인');
+-- 사진 발주서 글자인식(OCR)으로 잘못 읽힌 값(지어낸 예)
+INSERT INTO item_map VALUES('고정업체A','COITON100꽈2','ABC123','CO표oN( 100)꽈2','2026-11-28','');
+INSERT INTO item_map VALUES('구간업체B','ZZZ999','ZZZ999','C/N( 60/40)','2026-11-20','');
+INSERT INTO item_map VALUES('구간업체B','ZZZ-999','ZZZ999','C/N(60/40)','2026-11-21','');
+INSERT INTO item_map VALUES('고정업체A','ZZZ999','ZZZ999','C꽈N(60/40)','2026-11-29','');
 """)
     k.commit(); k.close()
     b = sqlite3.connect(bp)

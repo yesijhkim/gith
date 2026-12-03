@@ -61,6 +61,46 @@ def name_set(product, kakao_db):
     return names
 
 
+# ---------------------------------------------------------------- 혼용률 대표값 (OCR 오류 거르기)
+_HANGUL = re.compile(r"[가-힣]")
+_LATIN = re.compile(r"[A-Za-z]")
+
+
+def clean_comp(s):
+    """괄호 안쪽 띄어쓰기 정리: 'CO( 100)' -> 'CO(100)'"""
+    s = re.sub(r"\(\s+", "(", (s or "").strip())
+    return re.sub(r"\s+\)", ")", s)
+
+
+def comp_suspect(s):
+    """사진 발주서 글자인식(OCR) 오류 의심: 영문 혼용률 사이에 한글이 끼어 있음(예: 'CO표oN(100)꽈2')."""
+    return bool(s and _LATIN.search(s) and _HANGUL.search(s))
+
+
+def best_comp(db, names):
+    """이 상품의 대표 혼용률. 1) 사람이 '확인'한 값(최신) 2) 정상 모양 중 가장 많이 나온 값 3) 가장 최근 값(⚠).
+    return {'comp','from','suspect','others':[깨진 값들]}"""
+    rows = []
+    if db is not None:
+        for r in db.execute("SELECT saj_key, yarn_name, comp, updated, source FROM item_map"):
+            if r["comp"] and (kakao.norm(r["saj_key"]) in names or kakao.norm(r["yarn_name"]) in names):
+                rows.append((clean_comp(r["comp"]), r["source"] or "", r["updated"] or ""))
+    if not rows:
+        return {"comp": "", "from": "", "suspect": False, "others": []}
+    bad = sorted({c for c, _, _ in rows if comp_suspect(c)})
+    ok = [x for x in rows if not comp_suspect(x[0])]
+    conf = sorted((x for x in ok if x[1] == "확인"), key=lambda x: x[2], reverse=True)
+    if conf:
+        return {"comp": conf[0][0], "from": "확인값", "suspect": False, "others": bad}
+    if ok:
+        from collections import Counter
+        cnt = Counter(c for c, _, _ in ok)
+        top = max(cnt, key=lambda c: (cnt[c], max(u for cc, _, u in ok if cc == c)))
+        return {"comp": top, "from": f"가장 많이 쓴 값({cnt[top]}번)", "suspect": False, "others": bad}
+    latest = max(rows, key=lambda x: x[2])
+    return {"comp": latest[0], "from": "최근 값(글자인식 오류 의심)", "suspect": True, "others": bad}
+
+
 # ---------------------------------------------------------------- 카톡 매출 (our_replies)
 def kakao_candidates(product, rules, freight=None, db=None, names=None):
     out = []
@@ -137,8 +177,9 @@ def candidates(product, rules, freight=None):
     rows, warns = [], []
     k = kakao.norm(product)
     if not k:
-        return {"rows": [], "warnings": []}
+        return {"rows": [], "warnings": [], "item": {"comp": "", "from": "", "suspect": False, "others": []}}
     kdb = bdb = None
+    item = {"comp": "", "from": "", "suspect": False, "others": []}
     try:
         kdb = open_ro(setting("kakao_db"))
     except Exception as e:
@@ -150,6 +191,7 @@ def candidates(product, rules, freight=None):
     try:
         names = name_set(product, kdb) if kdb else {k}
         if kdb:
+            item = best_comp(kdb, names)
             rows += kakao_candidates(product, rules, freight, kdb, names)
         if bdb:
             rows += bot_candidates(product, bdb, names)
@@ -166,7 +208,10 @@ def candidates(product, rules, freight=None):
         for d in (kdb, bdb):
             if d: d.close()
     rows.sort(key=lambda r: r["ts"] or "", reverse=True)
-    return {"rows": rows, "warnings": warns}
+    for r in rows:                                     # 후보 줄의 혼용률도 깨진 값이면 표시
+        r["comp"] = clean_comp(r.get("comp"))
+        r["comp_suspect"] = comp_suspect(r["comp"])
+    return {"rows": rows, "warnings": warns, "item": item}
 
 
 def last_vat_pref(customer):

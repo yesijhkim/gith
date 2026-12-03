@@ -50,6 +50,14 @@ class T(unittest.TestCase):
             self.assertTrue(r["rows"] and all(x["source"] == "카톡 매출" for x in r["rows"]))      # 한쪽이 없어도 나머지는 동작
         finally:
             os.environ["BOT_DB"] = old
+    def test_best_comp_ignores_ocr_garbage(self):
+        it = sources.candidates("abc123", R)["item"]
+        self.assertEqual((it["comp"], it["from"]), ("W/N(70/30)", "확인값"))          # 확인값 우선
+        self.assertIn("CO표oN(100)꽈2", it["others"])                                  # 깨진 값은 따로 표시
+        it = sources.candidates("zzz999", R)["item"]
+        self.assertEqual(it["comp"], "C/N(60/40)")                                    # 확인값 없으면 정상 모양 중 최다(띄어쓰기 정리)
+        self.assertTrue(sources.comp_suspect("CO표oN(100)꽈2"))
+        self.assertFalse(sources.comp_suspect("COTTON(100)32/2"))
     def test_vat_assumed_flag(self):
         x = [x for x in sources.candidates("ZZZ999", R)["rows"]][0]
         self.assertTrue(x["vat_assumed"])                                                          # raw 에 표시가 없으면 별도 가정
