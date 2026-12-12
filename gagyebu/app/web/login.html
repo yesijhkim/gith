@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>개인 가계부 — 로그인</title><link rel="icon" href="/static/icon.svg"><link rel="stylesheet" href="/static/app.css"></head>
+<body><div class="auth-wrap"><form class="auth" id="f" autocomplete="off">
+<h1>개인 가계부</h1><p class="muted small">비밀번호와 휴대폰 OTP 앱의 6자리 숫자를 넣으세요.</p>
+<label class="f" for="pw">비밀번호</label><input id="pw" type="password" autocomplete="current-password" required>
+<label class="f" for="code">OTP 6자리</label><input id="code" inputmode="numeric" pattern="[0-9 ]*" maxlength="7" autocomplete="one-time-code" required>
+<button class="btn primary" id="go">들어가기</button><div class="err" id="e"></div>
+<p class="muted small">휴대폰을 잃어버려 OTP를 볼 수 없으면, 가계부가 설치된 PC에서 '비밀번호 초기화'를 실행하세요(데이터는 그대로).</p>
+</form></div><script src="/static/login.js"></script></body></html>

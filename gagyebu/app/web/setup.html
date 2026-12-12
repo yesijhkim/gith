@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>개인 가계부 — 처음 설정</title><link rel="icon" href="/static/icon.svg"><link rel="stylesheet" href="/static/app.css"></head>
+<body><div class="auth-wrap"><form class="auth" id="f" autocomplete="off" style="width:min(560px,100%)">
+<h1>처음 설정</h1>
+<p class="muted small">이 PC에서 한 번만 합니다. 비밀번호와 휴대폰 OTP(2차 인증)를 정하고, 엑셀을 저장할 일계표 폴더를 고릅니다.</p>
+
+<div class="sec-title">1. 비밀번호 (8자 이상)</div>
+<input id="pw" type="password" autocomplete="new-password" placeholder="비밀번호" required>
+<input id="pw2" type="password" autocomplete="new-password" placeholder="비밀번호 확인" required style="margin-top:6px">
+
+<div class="sec-title">2. 휴대폰 OTP 등록</div>
+<ol class="steps small">
+<li>휴대폰에 <b>Google OTP</b>(Google Authenticator) 또는 <b>Microsoft Authenticator</b> 앱을 엽니다(없으면 설치).</li>
+<li>앱에서 <b>＋ → QR 코드 스캔</b>으로 아래 그림을 찍습니다. (스캔이 안 되면 '설정 키 입력'에 아래 글자를 넣습니다)</li>
+<li>앱에 나온 <b>6자리 숫자</b>를 아래 칸에 넣습니다.</li></ol>
+<div id="qr" class="qr"></div>
+<div class="small muted" style="margin-top:6px">설정 키: <span class="code" id="sec"></span></div>
+<input id="code" inputmode="numeric" maxlength="7" placeholder="OTP 6자리" required style="margin-top:8px">
+
+<div class="sec-title">3. 저장 폴더 (일계표가 저장되는 폴더)</div>
+<p class="small muted" style="margin:0">고른 폴더 안에 <b>개인 월간표</b> 폴더를 만들고 거기에 연도별 엑셀을 저장합니다. 나중에 [설정]에서 바꿀 수 있습니다.</p>
+<div class="row"><input id="folder" placeholder="예: T:\Synology_AI\일계표" style="flex:1"><button type="button" class="btn" id="pick">폴더 고르기</button></div>
+
+<div class="sec-title">4. 나에게 맞추기 (나중에 바꿀 수 있음)</div>
+<label class="f">본인 이름 (내 계좌끼리 이체·주식 계좌 이체를 알아보는 데 씀)</label><input id="owner">
+<label class="f">급여 입금에 찍히는 이름 (쉼표로 여러 개, 예: 회사 이름)</label><input id="salary">
+
+<button class="btn primary" id="go">설정 마치기</button><div class="err" id="e"></div>
+</form></div><script src="/static/setup.js"></script></body></html>

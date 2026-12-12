@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>개인 가계부</title><link rel="icon" href="/static/icon.svg"><link rel="stylesheet" href="/static/app.css"></head>
+<body>
+<header class="top"><div class="top-in">
+  <div class="brand">개인 가계부</div>
+  <nav class="tabs" id="tabs">
+    <button data-tab="home" class="on">한눈에</button>
+    <button data-tab="month">월계표</button>
+    <button data-tab="leaks">새는 돈 점검<span class="badge hidden" id="leakBadge"></span></button>
+    <button data-tab="subs">정기결제</button>
+    <button data-tab="add">내역 넣기</button>
+    <button data-tab="dict">계정사전</button>
+    <button data-tab="settings">설정</button>
+  </nav>
+  <div class="spacer"></div>
+  <div class="status" id="status"></div>
+</div></header>
+<main>
+  <div id="globalBanner"></div>
+
+  <!-- 한눈에 -->
+  <section id="tab-home">
+    <div class="monthbar">
+      <button class="btn sm" id="prevM" aria-label="이전 달">◀</button>
+      <h1 id="mTitle">-</h1>
+      <button class="btn sm" id="nextM" aria-label="다음 달">▶</button>
+      <select id="mSel" aria-label="달 고르기"></select>
+      <span class="period" id="mPeriod"></span>
+    </div>
+    <div id="emptyMsg" class="card hidden"><h2>아직 데이터가 없습니다</h2>
+      <p>[내역 넣기]에서 우리은행·카카오뱅크·카드 거래내역 엑셀을 넣거나, 이전 가계부 프로그램의 데이터를 가져오세요.</p>
+      <button class="btn primary" data-go="add">내역 넣으러 가기</button></div>
+    <div id="homeBody">
+      <div class="kpis" id="kpis"></div>
+      <div id="paceBox"></div>
+      <div id="leakBanner"></div>
+      <div class="grid2">
+        <div class="card"><h2>이번 달 어디에 썼나 <span class="viewtoggle pill-group" data-for="acct"><button class="on" data-v="chart">그래프</button><button data-v="table">표</button></span></h2>
+          <p class="sub" id="acctSub">계정별 지출 (큰 순서) · 막대를 누르면 그 계정 내역</p><div id="acctChart" class="chart"></div></div>
+        <div class="card"><h2>통장 잔액 흐름 (급여일부터)</h2>
+          <p class="sub">우리·카카오 등 통장 잔액 합. 언제 바닥나고 주식에서 언제 다시 가져왔는지</p>
+          <div class="legend" id="flowLegend"></div><div id="flowChart" class="chart"></div></div>
+      </div>
+      <div class="card"><h2 id="yearTitle">올해 달마다 수입·지출 <span class="viewtoggle pill-group" data-for="year"><button class="on" data-v="chart">그래프</button><button data-v="table">표</button></span></h2>
+        <p class="sub">주식 투입·회수, 내 계좌끼리 이체, 카드대금은 빼고 계산 · 막대를 누르면 그 달로 이동</p>
+        <div class="legend"><span><i style="background:var(--s1)"></i>수입</span><span><i style="background:var(--s2)"></i>지출</span></div>
+        <div id="yearChart" class="chart"></div></div>
+      <div class="grid2">
+        <div class="card"><h2>먼저 확인할 것</h2><p class="sub">모르는 돈·새는 돈 (전체는 [새는 돈 점검])</p><div id="leakTop"></div></div>
+        <div class="card"><h2>매달 나가는 돈</h2><p class="sub">정기결제·자동이체 (1년이면 얼마인지)</p><div id="subTop"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 월계표 -->
+  <section id="tab-month" class="hidden">
+    <div class="monthbar">
+      <button class="btn sm" id="prevM2">◀</button><h1 id="mTitle2">-</h1><button class="btn sm" id="nextM2">▶</button>
+      <span class="period" id="mPeriod2"></span><div class="spacer"></div>
+      <input id="mSearch" placeholder="내용·계정 찾기" style="width:180px">
+      <button class="btn" id="manualBtn">＋ 현금 등 직접 입력</button>
+    </div>
+    <div id="monthBody"></div>
+  </section>
+
+  <!-- 새는 돈 -->
+  <section id="tab-leaks" class="hidden">
+    <div class="card"><h2>새는 돈 점검</h2>
+      <p class="sub">계정을 아무리 찾아도 모르는 돈, 매달 빠져나가는 돈, 평소보다 큰 결제. 하나씩 확인하고 계정을 정하면 다음부터 자동으로 분류됩니다.</p>
+      <div class="row"><span class="pill-group" id="leakFilter"><button class="on" data-v="open">확인 필요만</button><button data-v="all">전체</button></span>
+      <select id="leakKind"><option value="">모든 종류</option></select><span class="muted small" id="leakCount"></span></div></div>
+    <div id="leakList"></div>
+  </section>
+
+  <!-- 정기결제 -->
+  <section id="tab-subs" class="hidden"><div class="card"><h2>매달 나가는 돈</h2>
+    <p class="sub">같은 곳에 비슷한 금액이 3개월 이상 나간 것을 자동으로 찾았습니다. 안 쓰는 것은 해지하면 1년 금액만큼 아낍니다.</p>
+    <div class="tbl-wrap"><table class="t" id="subTable"></table></div></div></section>
+
+  <!-- 넣기 -->
+  <section id="tab-add" class="hidden">
+    <div class="card"><h2>은행·카드 거래내역 넣기</h2>
+      <p class="sub">은행·카드 사이트에서 받은 엑셀(xls·xlsx)이나 CSV를 끌어다 놓거나 눌러서 고르세요. 여러 개 한꺼번에 됩니다. 기간이 겹쳐도 같은 거래는 한 번만 들어갑니다.</p>
+      <div class="row" style="margin-bottom:10px"><label class="small muted">어느 은행/카드?</label>
+        <select id="srcSel"><option value="자동">자동으로 알아보기</option><option>우리은행</option><option>카카오뱅크</option><option>현대카드</option><option value="기타">그 밖의 은행·카드</option></select>
+        <input id="srcOther" class="hidden" placeholder="은행 이름 (예: 국민은행)"></div>
+      <div class="drop" id="drop">여기에 파일을 끌어다 놓거나 <b>눌러서 고르기</b><br><span class="small">카카오뱅크처럼 비밀번호가 걸린 파일은 비밀번호를 물어봅니다 (비밀번호는 저장하지 않음)</span></div>
+      <input type="file" id="fileIn" multiple accept=".xls,.xlsx,.csv" class="hidden">
+      <div class="log" id="upLog"></div></div>
+    <div class="grid2">
+      <div class="card"><h2>현금 등 직접 입력</h2><p class="sub">은행 내역에 안 나오는 현금 지출·받은 돈</p>
+        <button class="btn" id="manualBtn2">＋ 직접 입력</button></div>
+      <div class="card"><h2>이전 가계부 프로그램 데이터 가져오기</h2>
+        <p class="sub">예전 '가계부' 폴더의 <b>결과\거래저장소.json</b>(1년치 거래)과 <b>분류규칙.csv</b>(내가 정한 분류)를 고르세요. 둘 중 하나만도 됩니다.</p>
+        <label class="f">거래저장소.json</label><input type="file" id="migStore" accept=".json">
+        <label class="f">분류규칙.csv</label><input type="file" id="migRules" accept=".csv">
+        <div style="margin-top:10px"><button class="btn primary" id="migGo">가져오기</button></div><div class="small muted" id="migMsg"></div></div>
+    </div>
+    <div class="card"><h2>가져온 파일</h2><div class="tbl-wrap"><table class="t" id="fileTable"></table></div></div>
+  </section>
+
+  <!-- 계정사전 -->
+  <section id="tab-dict" class="hidden"><div class="card"><h2>계정사전</h2>
+    <p class="sub">은행 내역의 이름·글자를 보고 어떤 계정인지 정하는 표입니다. 엑셀 맨 끝 '계정사전' 시트와 같은 내용이고, 위에 있는 줄이 먼저 적용됩니다.
+      <b>정확</b> = 이름이 똑같을 때, <b>포함</b> = 글자가 들어 있을 때(| 는 '또는', &amp; 는 '모두'). 출처: 카드 = 카드 결제, 계좌 = 통장 이체, 전체 = 둘 다.</p>
+    <div class="row" style="margin-bottom:10px"><input id="dictQ" placeholder="찾기"><button class="btn" id="dictAdd">＋ 줄 추가</button>
+      <div class="spacer"></div><span class="small muted" id="dictMsg"></span><button class="btn primary" id="dictSave" disabled>저장</button></div>
+    <div class="tbl-wrap"><table class="t dict-table" id="dictTable"></table></div></div></section>
+
+  <!-- 설정 -->
+  <section id="tab-settings" class="hidden">
+    <div class="grid2">
+      <div class="card"><h2>저장 위치 · 나에게 맞추기</h2>
+        <label class="f">일계표 폴더 (이 안의 '개인 월간표' 폴더에 엑셀 저장)</label>
+        <div class="row"><input id="sFolder" style="flex:1"><button class="btn" id="sPick">폴더 고르기</button></div>
+        <div class="small muted" id="sOut"></div>
+        <label class="f">본인 이름</label><input id="sOwner" style="width:100%">
+        <label class="f">급여 입금 이름 (쉼표로 여러 개)</label><input id="sSalary" style="width:100%">
+        <div class="row"><div><label class="f">월 기준</label><select id="sBasis"><option value="급여">급여일 기준</option><option value="달력">달력(1일~말일)</option></select></div>
+          <div><label class="f">급여일</label><input id="sDay" type="number" min="1" max="28" style="width:80px"></div>
+          <div><label class="f">이보다 적은 회사 입금은 확인</label><input id="sMin" style="width:130px"></div></div>
+        <label class="f">주식 계좌 이름 (증권사 외에 더, 쉼표로)</label><input id="sStock" style="width:100%">
+        <label class="f">내 다른 계좌로 보내는 이체에 찍히는 글자 (쉼표로)</label><input id="sOwn" style="width:100%">
+        <label class="f">한 달 지출 목표 (0 = 안 씀)</label><input id="sBudget" style="width:160px">
+        <div style="margin-top:12px"><button class="btn primary" id="sSave">저장하고 엑셀 다시 만들기</button> <span class="small muted" id="sMsg"></span></div>
+      </div>
+      <div>
+        <div class="card"><h2>보안 — 접속 허용 주소</h2>
+          <p class="sub">여기 있는 주소에서만 화면이 열립니다. <b>auto</b> = 이 PC와 같은 망의 100~199번. 예: 192.168.0.100-199, 10.0.0.0/24</p>
+          <textarea id="sIps"></textarea><div class="small muted" id="sIpInfo"></div>
+          <div style="margin-top:8px"><button class="btn" id="sIpSave">접속 주소 저장</button></div></div>
+        <div class="card"><h2>비밀번호 바꾸기</h2>
+          <input id="pOld" type="password" placeholder="지금 비밀번호" style="width:100%"><input id="pNew" type="password" placeholder="새 비밀번호(8자 이상)" style="width:100%;margin-top:6px">
+          <input id="pNew2" type="password" placeholder="새 비밀번호 확인" style="width:100%;margin-top:6px"><input id="pCode" placeholder="OTP 6자리" style="width:100%;margin-top:6px">
+          <div style="margin-top:8px"><button class="btn" id="pGo">바꾸기</button> <span class="small muted" id="pMsg"></span></div></div>
+        <div class="card"><h2>엑셀 · 백업</h2>
+          <div class="row"><button class="btn" id="openExcel">이 PC에서 엑셀 열기</button><button class="btn" id="openFolder">폴더 열기</button><button class="btn" id="dlExcel">엑셀 내려받기</button></div>
+          <div class="sec-title">백업 (저장할 때마다 자동, 연도별 최근 30개)</div><div id="bkList" class="small"></div></div>
+        <div class="card"><h2>프로그램</h2><div id="verInfo" class="small muted"></div>
+          <div style="margin-top:8px"><button class="btn" id="logout">로그아웃</button></div></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<template id="tplClassify"><div class="modal-bg"><div class="modal" role="dialog" aria-modal="true">
+  <h3>계정 정하기</h3><div id="cInfo" class="small"></div>
+  <label class="f">구분</label><select id="cGu"></select>
+  <label class="f">계정</label><input id="cAcct" list="acctList" style="width:100%" placeholder="예: 외식, 경조사·선물, 용돈·지원">
+  <label class="f">적용 범위</label>
+  <label class="small"><input type="radio" name="cScope" value="all" checked> 같은 이름의 거래 모두 — 계정사전에 저장해서 다음부터 자동</label><br>
+  <label class="small"><input type="radio" name="cScope" value="one"> 이 거래만</label>
+  <label class="f">메모 (선택)</label><input id="cMemo" style="width:100%">
+  <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="cOk">저장</button></div></div></div></template>
+<template id="tplManual"><div class="modal-bg"><div class="modal" role="dialog" aria-modal="true">
+  <h3>직접 입력</h3>
+  <div class="row"><div><label class="f">날짜</label><input id="mDate" type="date"></div>
+    <div><label class="f">나간 돈 / 들어온 돈</label><select id="mDir"><option value="출금">나간 돈</option><option value="입금">들어온 돈</option></select></div></div>
+  <label class="f">내용</label><input id="mDesc" style="width:100%" placeholder="예: 시장 현금 장보기">
+  <label class="f">금액</label><input id="mAmt" inputmode="numeric" style="width:100%">
+  <div class="row"><div><label class="f">구분</label><select id="mGu"></select></div><div style="flex:1"><label class="f">계정</label><input id="mAcct" list="acctList" style="width:100%"></div></div>
+  <label class="f">메모</label><input id="mMemo" style="width:100%">
+  <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="mOk">저장</button></div></div></div></template>
+<template id="tplPassword"><div class="modal-bg"><div class="modal" role="dialog" aria-modal="true">
+  <h3>비밀번호가 걸린 파일</h3><div id="pwInfo" class="small"></div>
+  <label class="f">파일 비밀번호 (카카오뱅크: 내려받을 때 정한 비밀번호)</label><input id="pwIn" type="password" style="width:100%">
+  <div class="actions"><button class="btn" data-close>건너뛰기</button><button class="btn primary" id="pwOk">열기</button></div></div></div></template>
+<datalist id="acctList"></datalist>
+<script src="/static/charts.js"></script>
+<script src="/static/app.js"></script>
+</body></html>
