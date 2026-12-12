@@ -30,7 +30,54 @@ Copy-Item (Join-Path $src 'program\VERSION') $dst -Force
 Get-ChildItem (Join-Path $src 'program') -Filter *.bat | Copy-Item -Destination $dst -Force
 Get-ChildItem (Join-Path $src 'program') -Filter *.ps1 | Copy-Item -Destination $dst -Force
 New-Item -ItemType Directory -Force (Join-Path $dst 'data') | Out-Null
+Get-ChildItem $dst -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
 Say '  프로그램 파일을 복사했습니다.'
+
+# 2-1) 복사된 파이썬이 원본과 같은지, 실제로 실행되는지 확인
+function Check-Files {
+  $man = Join-Path $dst 'python\_files.sha256'
+  if (-not (Test-Path $man)) { return 0 }
+  $bad = 0
+  foreach ($line in Get-Content $man) {
+    if (-not $line.Trim()) { continue }
+    $h, $rel = $line -split '  ', 2
+    $f = Join-Path $dst "python\$rel"
+    try {
+      if (-not (Test-Path $f) -or (Get-FileHash $f -Algorithm SHA256).Hash -ne $h.ToUpper()) { $bad++ }
+    } catch { $bad++ }
+  }
+  return $bad
+}
+function Test-Python($exe) {
+  $o = [IO.Path]::GetTempFileName(); $e = [IO.Path]::GetTempFileName()
+  try {
+    $p = Start-Process $exe -ArgumentList '-c "import sys,openpyxl,xlrd,segno,msoffcrypto;print(''OK'',sys.version)"' `
+         -NoNewWindow -Wait -PassThru -RedirectStandardOutput $o -RedirectStandardError $e
+    $out = ((Get-Content $o -Raw) + (Get-Content $e -Raw))
+    return ($p.ExitCode -eq 0 -and "$out" -match 'OK')
+  } catch { return $false } finally { Remove-Item $o, $e -ErrorAction SilentlyContinue }
+}
+$bad = Check-Files
+if ($bad -gt 0) {
+  Say "  파이썬 파일 $bad 개가 원본과 달라 한 번 더 복사합니다..."
+  Start-Sleep -Seconds 3
+  $t = Join-Path $dst 'python'
+  Remove-Item $t -Recurse -Force -ErrorAction SilentlyContinue
+  Copy-Item (Join-Path $src 'program\python') $t -Recurse -Force
+  Get-ChildItem $t -Recurse -File | Unblock-File -ErrorAction SilentlyContinue
+  $bad = Check-Files
+}
+$startupLink = Join-Path ([Environment]::GetFolderPath('Startup')) '개인 가계부 (자동 실행).lnk'
+if ($bad -gt 0 -or -not (Test-Python (Join-Path $dst 'python\python.exe'))) {
+  Remove-Item $startupLink -ErrorAction SilentlyContinue   # 켤 때마다 오류 창이 뜨지 않게
+  Say ''
+  Say '!! 설치한 프로그램이 이 PC에서 실행되지 않습니다. 원인을 찾는 진단을 합니다.'
+  Say '   (오류 창이 뜨면 [확인]을 누르세요)'
+  Say ''
+  & (Join-Path $dst 'diagnose.ps1') -Src $src
+  exit 1
+}
+Say '  실행 확인: 정상'
 
 # 3) 바로가기: 바탕화면 + 윈도우 시작할 때 자동 실행
 $pyw = Join-Path $dst 'python\pythonw.exe'

@@ -26,6 +26,7 @@ BATS = {
                                   "start \"\" \"%~dp0python\\pythonw.exe\" \"%~dp0app\\server.py\"\r\npause\r\n",
     "program/가계부끄기.bat": "@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0stop.ps1\"\r\npause\r\n",
     "program/가계부켜기.bat": "@echo off\r\nstart \"\" \"%~dp0python\\pythonw.exe\" \"%~dp0app\\server.py\"\r\n",
+    "program/진단.bat": "@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0diagnose.ps1\"\r\npause\r\n",
     "program/제거.bat": "@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0uninstall.ps1\"\r\npause\r\n",
 }
 
@@ -57,6 +58,7 @@ GUIDE = """개인 가계부 설치 안내 (버전 {ver})
 - 비밀번호/OTP를 잊음 또는 휴대폰 바꿈: 바탕화면 '가계부 비밀번호 초기화' → 다시 처음 설정 (데이터는 그대로)
 - 화면이 안 열림: 설치 폴더(%LOCALAPPDATA%\\Gagyebu)의 '가계부켜기.bat'
 - 끄기: '가계부끄기.bat' / 지우기: '제거.bat' (엑셀 데이터는 남음)
+- 실행 오류 창이 뜸: 설치 폴더의 '진단.bat' → 바탕화면 '가계부_진단.txt' 를 보내 주세요
 - 기록: %LOCALAPPDATA%\\Gagyebu\\data\\server.log
 """
 
@@ -123,6 +125,18 @@ def build(out, py):
             z.extractall(site)
     print("라이브러리:", ", ".join(w.split("-")[0] for w in wheels))
 
+    # 설치 후 검사용: 실행 파일·DLL 목록과 SHA256 (보안 프로그램이 지우거나 바꿨는지 확인)
+    import hashlib
+    lines = []
+    for base, _, files in os.walk(pydir):
+        for fn in sorted(files):
+            if fn.lower().endswith((".exe", ".dll", ".pyd")) and "pip" not in base and "venv" not in base:
+                full = os.path.join(base, fn)
+                rel = os.path.relpath(full, pydir).replace("/", "\\")
+                lines.append(hashlib.sha256(open(full, "rb").read()).hexdigest().upper() + "  " + rel)
+    with open(os.path.join(pydir, "_files.sha256"), "w", encoding="ascii", newline="\r\n") as f:
+        f.write("\n".join(sorted(lines, key=lambda x: x.split("  ", 1)[1])) + "\n")
+
     # 3) 가계부 프로그램
     shutil.copytree(os.path.join(ROOT, "app"), os.path.join(prog, "app"), ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     shutil.copy(os.path.join(ROOT, "VERSION"), prog)
@@ -131,7 +145,7 @@ def build(out, py):
         with open(os.path.join(stage, *name.split("/")), "w", encoding="ascii", newline="") as f:
             f.write(body)
     win = os.path.join(ROOT, "windows")
-    for name, dest in (("install.ps1", stage), ("uninstall.ps1", prog), ("stop.ps1", prog)):
+    for name, dest in (("install.ps1", stage), ("uninstall.ps1", prog), ("stop.ps1", prog), ("diagnose.ps1", prog)):
         text = open(os.path.join(win, name), encoding="utf-8").read().replace("\r\n", "\n").replace("\n", "\r\n")
         with open(os.path.join(dest, name), "w", encoding="utf-8-sig", newline="") as f:  # BOM: 윈도우 PowerShell 5 한글
             f.write(text)
@@ -152,6 +166,6 @@ def build(out, py):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
-    ap.add_argument("--py", default="3.14.11")
+    ap.add_argument("--py", default="3.13.17")
     a = ap.parse_args()
     build(os.path.abspath(a.out), a.py)
