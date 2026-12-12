@@ -561,3 +561,82 @@ def test_http_first_setup(server, env, monkeypatch):
     assert req(base + "/api/overview", headers=ck)[0] == 200, "설정 직후 바로 들어가짐"
     code, body, _ = req(base + "/api/setup/finish", good, h)
     assert "이미 설정" in json.loads(body)["error"]
+
+
+# ───────────────────────── 저장이 막힐 때 (백신·동기화·엑셀) ─────────────────────────
+def _block(monkeypatch, replace_fails=0, write_blocked=None):
+    """엑셀 파일 바꿔 넣기를 n번 실패시키기, write_blocked['on'] 이면 직접 덮어쓰기도 막기"""
+    monkeypatch.setattr(S.time, "sleep", lambda s: None)
+    real_replace, real_open = os.replace, open
+    cnt = {"replace": 0}
+
+    def fake_replace(a, b):
+        if str(b).endswith(".xlsx") and cnt["replace"] < replace_fails:
+            cnt["replace"] += 1
+            raise PermissionError(13, "다른 프로그램이 사용 중")
+        return real_replace(a, b)
+
+    def fake_open(f, mode="r", *a, **k):
+        if write_blocked and write_blocked["on"] and str(f).endswith(".xlsx") and "w" in mode:
+            raise PermissionError(13, "다른 프로그램이 사용 중")
+        return real_open(f, mode, *a, **k)
+    monkeypatch.setattr(S.os, "replace", fake_replace)
+    monkeypatch.setattr("builtins.open", fake_open)
+    return cnt
+
+
+def test_save_retries_brief_lock(env, monkeypatch):
+    cnt = _block(monkeypatch, replace_fails=3)
+    st = S.Store()
+    r = st.import_file(FILES[0], read(env, FILES[0]))
+    assert r["saved"] and cnt["replace"] == 3, "잠깐 잡힌 것은 다시 시도해서 저장"
+    assert not list(env["out"].glob(".저장중_*")), "임시 파일 남지 않음"
+
+
+def test_save_falls_back_to_overwrite(env, monkeypatch):
+    _block(monkeypatch, replace_fails=10 ** 6)
+    st = S.Store()
+    r = st.import_file(FILES[0], read(env, FILES[0]))
+    assert r["saved"], "바꿔 넣기가 계속 막혀도 직접 덮어써서 저장"
+    wb = openpyxl.load_workbook(env["out"] / "개인월간표_2026.xlsx")
+    assert wb["거래원장"].max_row > 10
+    r = st.import_file(FILES[3], read(env, FILES[3]))
+    assert r["saved"] and list((env["out"] / "백업").glob("*.xlsx")), "덮어쓸 때도 백업 먼저"
+
+
+def test_save_blocked_reason_and_recovery(env, monkeypatch):
+    blk = {"on": True}
+    _block(monkeypatch, replace_fails=10 ** 6, write_blocked=blk)
+    st = S.Store()
+    r = st.import_file(FILES[0], read(env, FILES[0]))
+    assert not r["saved"] and r["busy"] and not r["locked"]
+    assert "다른 프로그램" in r["reason"] and "엑셀에서 열려" not in r["reason"], "엑셀 탓으로 잘못 알리지 않음"
+    assert os.path.exists(st.pending_path()), "데이터는 대기중.json 에 보관"
+    blk["on"] = False
+    S.retry  # noqa
+    r = S.Store().flush()
+    assert r["saved"] and not os.path.exists(st.pending_path())
+    wb = openpyxl.load_workbook(env["out"] / "개인월간표_2026.xlsx")
+    assert wb["거래원장"].max_row > 10
+
+
+def test_save_excel_really_open(env, monkeypatch):
+    monkeypatch.setattr(S.time, "sleep", lambda s: None)
+    st = load_all(env)
+    (env["out"] / "~$개인월간표_2026.xlsx").write_bytes(b"x")
+    r = st.add_manual(datetime(2026, 3, 3, 12), "시장 현금", 5000, "출금")
+    assert not r["saved"] and "엑셀에서 열려" in r["reason"] and "개인월간표_2026.xlsx" in r["reason"]
+    os.remove(env["out"] / "~$개인월간표_2026.xlsx")
+    assert S.Store().flush()["saved"]
+
+
+def test_probe_folder_and_bank_name(env):
+    assert S.probe_folder(str(env["ledger"])) in ("바꿔 넣기", "덮어쓰기")
+    assert not list(env["ledger"].glob("*저장시험*"))
+    assert P.guess_source_name("우리은행내역.html") == "우리은행"
+    assert P.guess_source_name("hyundaicard20261213.xlsx") == "현대카드"
+    # 예전에 '기타'로 들어간 우리은행 거래는 읽을 때 바로잡음
+    raw = [dict(출처="기타", 원본파일="우리은행내역.html"), dict(출처="기타", 원본파일="모르는파일.csv")]
+    files = [dict(출처="기타", 파일="우리은행내역.html")]
+    S.fix_sources(raw, files)
+    assert raw[0]["출처"] == "우리은행" and raw[1]["출처"] == "기타" and files[0]["출처"] == "우리은행"

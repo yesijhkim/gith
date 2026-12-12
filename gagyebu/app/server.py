@@ -403,6 +403,27 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(dict(ok=True, **r))
             if path == "/api/flush":
                 return self._json(dict(ok=True, **STORE.flush()))
+            if path == "/api/save_test":
+                out = config.output_dir()
+                if not out:
+                    return self._json({"error": "저장 폴더가 정해지지 않았습니다 — 위에서 일계표 폴더를 고르세요"}, 400)
+                lines = []
+                try:
+                    os.makedirs(out, exist_ok=True)
+                    how = S.probe_folder(out)
+                    lines.append(f"✓ 시험 엑셀 쓰기·다시 열기·지우기 성공 ({how}) — {out}")
+                except S.SaveBlocked as e:
+                    lines.append(f"✗ 시험 엑셀 저장 실패: {e.step} 단계, {e.code()} — 백신·문서보안·동기화 프로그램이 막고 있을 수 있습니다")
+                except OSError as e:
+                    lines.append(f"✗ 폴더에 쓸 수 없습니다: {e}")
+                d = os.path.dirname(out)
+                for n in sorted(os.listdir(out)) if os.path.isdir(out) else []:
+                    if n.startswith("~$"):
+                        lines.append(f"! 엑셀 잠금 파일 있음: {n} (엑셀에서 열려 있거나, 엑셀이 비정상 종료되며 남은 파일)")
+                r = STORE.flush()
+                lines.append("✓ 가계부 엑셀 저장 완료" if r.get("saved") else f"✗ 가계부 엑셀 저장 대기: {r.get('reason')}")
+                log.info("저장 시험: %s", " | ".join(lines))
+                return self._json(dict(ok=True, lines=lines, saved=r.get("saved"), folder=d))
             if path == "/api/discard_pending":
                 STORE.discard_pending()
                 return self._json({"ok": True})
@@ -508,10 +529,10 @@ def check_folder(folder, sub):
     out = os.path.join(folder, sub)
     try:
         os.makedirs(out, exist_ok=True)
-        probe = os.path.join(out, ".쓰기확인.tmp")
-        with open(probe, "w", encoding="utf-8") as f:
-            f.write("ok")
-        os.remove(probe)
+        S.probe_folder(out)
+    except S.SaveBlocked as e:
+        raise ValueError(f"이 폴더에 엑셀을 저장할 수 없습니다: {out}  [{e.step} 단계, {e.code()}] "
+                         "— 백신·보안(문서보안) 프로그램이 막는지 확인해 주세요")
     except OSError as e:
         raise ValueError(f"이 폴더에 저장할 수 없습니다 (권한 확인): {out}  [{e.strerror or e}]")
     return out

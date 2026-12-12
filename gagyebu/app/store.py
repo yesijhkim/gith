@@ -11,13 +11,17 @@
  - 파일이 깨져서 못 열면 오류와 함께 백업 목록을 보여 주고 복구할 수 있게 한다
  - 엑셀에서 직접 고친 내용(지정계정, 확인상태, 계정사전 줄 추가·삭제, 수기 거래 줄 추가)은 다음 읽을 때 반영
 """
+import errno
 import glob
 import hashlib
+import io
 import json
+import logging
 import os
 import re
 import shutil
 import threading
+import time
 from collections import defaultdict
 from datetime import datetime
 
@@ -34,6 +38,127 @@ FILE_RE = re.compile(r"^개인월간표_(\d{4})\.xlsx$")
 RAW_FIELDS = ("ID", "일시", "출처", "거래구분", "내용", "기관", "메모", "출금", "입금", "잔액",
               "지정구분", "지정계정", "확인상태", "내메모", "원본파일", "가져온시각")
 KEEP_BACKUPS = 30
+log = logging.getLogger("gagyebu")
+BUSY_WINERR = (5, 32, 33)   # 접근 거부 · 다른 프로그램이 사용 중 · 일부 잠김
+
+
+class SaveBlocked(Exception):
+    """파일을 다른 프로그램이 잡고 있어 저장 못함. excel=True 면 엑셀에서 열어 둔 것"""
+    def __init__(self, step, err=None, excel=False):
+        super().__init__(step)
+        self.step, self.err, self.excel = step, err, excel
+
+    def code(self):
+        e = self.err
+        if e is None:
+            return ""
+        w = getattr(e, "winerror", None)
+        return f"오류 {w}" if w else (f"오류 {e.errno}" if getattr(e, "errno", None) else e.__class__.__name__)
+
+
+def _busy(e):
+    return isinstance(e, PermissionError) or getattr(e, "winerror", None) in BUSY_WINERR or \
+        getattr(e, "errno", None) in (errno.EACCES, errno.EBUSY, errno.EPERM)
+
+
+def retry(fn, step, tries=6):
+    """백신 검사·동기화 프로그램이 방금 쓴 파일을 잠깐 잡는 경우가 많아 몇 초 동안 다시 시도"""
+    delay, last = 0.2, None
+    for i in range(tries):
+        try:
+            return fn()
+        except OSError as e:
+            if not _busy(e):
+                raise
+            last = e
+        if i < tries - 1:
+            time.sleep(delay)
+            delay = min(delay * 1.6, 1.5)
+    raise SaveBlocked(step, last)
+
+
+def excel_open(path):
+    """엑셀이 파일을 열면 같은 폴더에 ~$파일이름 (이름이 길면 앞 2글자 대신 ~$) 잠금 파일을 만든다"""
+    d, n = os.path.dirname(path), os.path.basename(path)
+    return any(os.path.exists(os.path.join(d, x)) for x in ("~$" + n, "~$" + n[2:]))
+
+
+def write_file_safely(path, data):
+    """data(바이트)를 path 에 안전하게 쓴다: 임시 파일 → 바꿔 넣기. 바꿔 넣기가 계속 막히면 직접 덮어쓰기."""
+    d = os.path.dirname(path)
+    if excel_open(path):
+        raise SaveBlocked("엑셀에서 열려 있음", excel=True)
+    tmp = os.path.join(d, f".저장중_{os.path.splitext(os.path.basename(path))[0]}_{os.getpid()}.tmp")
+
+    def w():
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+    retry(w, "임시 파일 쓰기")
+    try:
+        retry(lambda: os.replace(tmp, path), "바꿔 넣기", tries=5)
+        return "바꿔 넣기"
+    except SaveBlocked as first:
+        if excel_open(path):
+            _remove_quiet(tmp)
+            raise SaveBlocked("엑셀에서 열려 있음", excel=True)
+
+        def over():
+            with open(path, "wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            if os.path.getsize(path) != len(data):
+                raise OSError(errno.EIO, "크기가 다름")
+        try:
+            retry(over, "덮어쓰기")
+        except SaveBlocked as e:
+            _remove_quiet(tmp)
+            raise SaveBlocked(f"{first.step}·{e.step}", e.err or first.err)
+        _remove_quiet(tmp)
+        log.info("바꿔 넣기가 막혀(%s) 직접 덮어썼습니다: %s", first.code(), path)
+        return "덮어쓰기"
+
+
+def _remove_quiet(p):
+    try:
+        os.remove(p)
+    except OSError:
+        pass
+
+
+def fix_sources(raw, files):
+    """예전에 은행 이름을 못 알아봐 '기타'로 들어간 거래를 파일 이름으로 바로잡음 (예: 우리은행내역.html)"""
+    for t in raw:
+        if t.get("출처") == "기타":
+            g = P.guess_source_name(t.get("원본파일") or "")
+            if g != "기타":
+                t["출처"] = g
+    for f in files:
+        if f.get("출처") == "기타":
+            g = P.guess_source_name(f.get("파일") or "")
+            if g != "기타":
+                f["출처"] = g
+
+
+def probe_folder(folder):
+    """이 폴더에 엑셀 파일을 실제로 저장할 수 있는지 시험 (작은 엑셀을 쓰고, 다시 열고, 지운다)"""
+    wb = openpyxl.Workbook()
+    wb.active["A1"] = "저장 시험"
+    buf = io.BytesIO()
+    wb.save(buf)
+    path = os.path.join(folder, "~저장시험.xlsx")
+    try:
+        how = write_file_safely(path, buf.getvalue())
+        chk = openpyxl.load_workbook(path, read_only=True)
+        ok = chk.active["A1"].value == "저장 시험"
+        chk.close()
+        if not ok:
+            raise SaveBlocked("다시 열어 보기")
+        return how
+    finally:
+        _remove_quiet(path)
 
 
 class StoreError(Exception):
@@ -222,6 +347,7 @@ class Store:
         if self._raw is not None and sig == self._sig:
             return
         raw, dictionary, files = self._read_all()
+        fix_sources(raw, files)
         self._raw, self._dict, self._files = raw, dictionary, files
         self._state = None
         self._sig = sig
@@ -257,7 +383,7 @@ class Store:
         return result
 
     def _write(self, st):
-        locked, errors = [], []
+        locked, busy, errors = [], [], []
         try:
             d = self.out_dir()
             root = os.path.dirname(d)
@@ -266,23 +392,36 @@ class Store:
             os.makedirs(os.path.join(d, "백업"), exist_ok=True)
             years = {int(t["월"][:4]) for t in st["txns"]} or {datetime.now().year}
             years |= {y for y, _ in self.year_files()}
+            for p in glob.glob(os.path.join(d, ".저장중_*")):  # 지난번에 못 지운 임시 파일 정리
+                if time.time() - os.path.getmtime(p) > 600:
+                    _remove_quiet(p)
             for y in sorted(years):
                 path = os.path.join(d, f"개인월간표_{y}.xlsx")
                 try:
                     self._write_year(y, path, st)
-                except PermissionError:
-                    locked.append(os.path.basename(path))
+                except SaveBlocked as e:
+                    log.warning("엑셀 저장 못함 %s: 단계=%s %s (%r)", os.path.basename(path), e.step, e.code(), e.err)
+                    if e.excel:
+                        locked.append(os.path.basename(path))
+                    else:
+                        busy.append(f"{os.path.basename(path)}({e.step}, {e.code()})")
                 except StoreError as e:
                     errors.append(str(e))
         except StoreError as e:
             errors.append(str(e))
         except OSError as e:
             errors.append(f"폴더에 쓸 수 없습니다: {e}")
-        if locked or errors:
-            reason = ("엑셀에서 열려 있어 저장하지 못한 파일: " + ", ".join(locked) + " — 엑셀을 닫으면 자동으로 저장됩니다."
-                      if locked else "") + (" ".join(errors))
+        if locked or busy or errors:
+            parts = []
+            if locked:
+                parts.append("엑셀에서 열려 있어 저장하지 못한 파일: " + ", ".join(locked) + " — 엑셀을 닫으면 자동으로 저장됩니다.")
+            if busy:
+                parts.append("다른 프로그램(백신 검사·동기화·보안 프로그램 등)이 파일을 잡고 있어 저장하지 못한 파일: " + ", ".join(busy)
+                             + " — 1분마다 자동으로 다시 저장합니다. 계속되면 [설정 → 저장 시험]을 눌러 보세요.")
+            parts += errors
+            reason = " ".join(parts)
             self._save_pending(reason)
-            return dict(saved=False, reason=reason, locked=locked)
+            return dict(saved=False, reason=reason, locked=locked, busy=busy)
         if os.path.exists(self.pending_path()):
             os.remove(self.pending_path())
         self.pending_reason = ""
@@ -291,39 +430,31 @@ class Store:
 
     def _write_year(self, year, path, st):
         d = os.path.dirname(path)
-        lockf = os.path.join(d, "~$" + os.path.basename(path))
-        if os.path.exists(lockf):
-            raise PermissionError("엑셀에서 열려 있음")
+        if excel_open(path):
+            raise SaveBlocked("엑셀에서 열려 있음", excel=True)
         wb = R.build_workbook(year, st["txns"], st["starts"], st["dictionary"], st["files"], st["leaks"], st["subs"], st["settings"],
                               st.get("matches"))
-        tmp = os.path.join(d, f".저장중_{year}_{os.getpid()}.xlsx")
-        wb.save(tmp)
-        # 저장한 파일을 다시 열어 거래 수 검사 (깨진 파일로 바꿔치기 방지)
+        buf = io.BytesIO()
+        wb.save(buf)
+        data = buf.getvalue()
+        # 만든 엑셀을 (메모리에서) 다시 열어 거래 수 검사 — 깨진 파일로 바꿔치기 방지
         try:
-            chk = openpyxl.load_workbook(tmp, read_only=True)
+            chk = openpyxl.load_workbook(io.BytesIO(data), read_only=True)
             n = chk[R.LEDGER].max_row - 1
             chk.close()
         except Exception as e:
-            os.remove(tmp)
             raise StoreError(f"저장 검사 실패({e.__class__.__name__}) — 원래 파일은 그대로입니다")
         expect = sum(1 for t in st["txns"] if int(t["월"][:4]) == year)
         if n != expect and not (expect == 0 and n <= 1):
-            os.remove(tmp)
             raise StoreError(f"저장 검사 실패(거래 {n}건, 예상 {expect}건) — 원래 파일은 그대로입니다")
         if os.path.exists(path):
             bdir = os.path.join(d, "백업")
-            shutil.copy2(path, os.path.join(bdir, f"개인월간표_{year}_{datetime.now():%Y%m%d_%H%M%S_%f}.xlsx"))
+            bk = os.path.join(bdir, f"개인월간표_{year}_{datetime.now():%Y%m%d_%H%M%S_%f}.xlsx")
+            retry(lambda: shutil.copyfile(path, bk), "백업 만들기")
             olds = sorted(glob.glob(os.path.join(bdir, f"개인월간표_{year}_*.xlsx")), key=os.path.getmtime)
             for o in olds[:-KEEP_BACKUPS]:
-                try:
-                    os.remove(o)
-                except OSError:
-                    pass
-        try:
-            os.replace(tmp, path)
-        except PermissionError:
-            os.remove(tmp)
-            raise
+                _remove_quiet(o)
+        write_file_safely(path, data)
 
     def _save_pending(self, reason):
         p = self.pending_path()

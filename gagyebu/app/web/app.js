@@ -480,6 +480,13 @@ $("sPick").onclick = async () => { const r = await api("/api/pick_folder", {}); 
 $("pGo").onclick = async () => { const r = await api("/api/password", { old: $("pOld").value, new: $("pNew").value, new2: $("pNew2").value, code: $("pCode").value }); $("pMsg").textContent = r.ok ? "바꿨습니다. 다시 로그인하세요." : r.error; if (r.ok) setTimeout(() => location.href = "/login", 1200); };
 $("openExcel").onclick = async () => { const r = await api("/api/open", { what: "excel", year: (ST.month || "").slice(0, 4) }); if (r.error) toast(r.error); };
 $("openFolder").onclick = async () => { const r = await api("/api/open", { what: "folder" }); if (r.error) toast(r.error); };
+$("saveTest").onclick = async () => {
+  $("saveTest").disabled = true; $("saveTestOut").textContent = "시험하는 중… (최대 20초)";
+  const r = await api("/api/save_test", {});
+  $("saveTest").disabled = false;
+  $("saveTestOut").textContent = r.error || (r.lines || []).join("\n");
+  refreshAll();
+};
 $("dlExcel").onclick = () => { location.href = "/api/download?year=" + ((ST.month || "").slice(0, 4) || new Date().getFullYear()); };
 $("logout").onclick = async () => { await api("/api/logout", {}); location.href = "/login"; };
 
