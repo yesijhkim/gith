@@ -494,6 +494,9 @@ def test_http_security(server, monkeypatch):
         code, body, _ = req(base + path, headers=cookie)
         assert code == 200, path
         assert "totp" not in body.decode() and '"hash"' not in body.decode(), path
+    code, body, _ = req(base + "/api/settings", headers=cookie)
+    st = json.loads(body)
+    assert st["local_url"] == base + "/" and isinstance(st["urls"], list)
     code, body, _ = req(base + "/api/matches", headers=cookie)
     assert code == 200 and "wallets" in json.loads(body)
     code, body, _ = req(base + "/api/paste_parse", {"text": M.COUPANG_PASTE}, cookie)

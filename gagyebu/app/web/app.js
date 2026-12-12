@@ -457,7 +457,8 @@ async function loadSettings() {
   $("sBasis").value = s.month_basis || "급여"; $("sDay").value = s.salary_day || 10; $("sMin").value = s.salary_min ?? 1000000;
   $("sStock").value = (s.stock_keywords || []).join(", "); $("sOwn").value = (s.own_account_keywords || []).join(", "); $("sBudget").value = s.monthly_budget || 0;
   $("sIps").value = (s.allowed_ips || []).join("\n");
-  $("sIpInfo").innerHTML = `지금 허용: ${(s.ip_rules || []).map(esc).join(" · ") || "이 PC만"}<br>지금 이 기기 주소: <b>${esc(s.your_ip)}</b>`;
+  const urls = (s.urls || []).map((u) => `<b>${esc(u)}</b>`).join(" 또는 ") || "(이 PC 주소를 찾지 못했습니다)";
+  $("sIpInfo").innerHTML = `휴대폰·다른 PC에서 접속할 주소: ${urls}<br>이 PC에서: ${esc(s.local_url || "")}<br>지금 허용: ${(s.ip_rules || []).map(esc).join(" · ") || "이 PC만"}<br>지금 이 기기 주소: <b>${esc(s.your_ip)}</b>`;
   $("verInfo").textContent = `버전 ${s.version} · 설정·로그는 프로그램 폴더의 data 폴더에 있습니다`;
   ["openExcel", "openFolder", "sPick"].forEach((id) => $(id).classList.toggle("hidden", !s.is_local));
   const b = await api("/api/backups");

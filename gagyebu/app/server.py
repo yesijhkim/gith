@@ -257,6 +257,9 @@ class Handler(BaseHTTPRequestHandler):
                 s["ip_rules"] = [d for d, _ in auth.expand_rules(s.get("allowed_ips"))]
                 s["your_ip"] = self.ip
                 s["is_local"] = auth.is_local(self.ip)
+                port = self.server.server_address[1]
+                s["urls"] = [f"http://{ip}:{port}/" for ip in auth.local_ipv4s()]
+                s["local_url"] = f"http://127.0.0.1:{port}/"
                 return self._json(s)
             if path == "/api/backups":
                 return self._json(dict(backups=STORE.backups()))
