@@ -9,7 +9,7 @@ import csv
 import io
 import re
 import unicodedata
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 
 import openpyxl
 
@@ -413,3 +413,78 @@ def parse_file(content, filename, password=None, source="자동"):
     except NotBankFile as e:
         err = e
     raise NotBankFile(f"은행·카드 거래내역 형식이 아닙니다 ({err})" if err else "거래가 한 건도 없습니다")
+
+
+# ───────────────────────── 페이 사용내역 붙여넣기 ─────────────────────────
+_AMT_RE = re.compile(r"([-−]?\d{1,3}(?:,\d{3})+|[-−]?\d+)\s*원|([-−]?\d{1,3}(?:,\d{3})+)(?!\d)")
+_DATE_RES = [
+    (re.compile(r"(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})\s*일?"), "ymd"),
+    (re.compile(r"(?<![\d,])(\d{2})\.(\d{1,2})\.(\d{1,2})(?![\d,])"), "yymd"),
+    (re.compile(r"(\d{1,2})\s*월\s*(\d{1,2})\s*일"), "md"),
+    (re.compile(r"(?<![\d,.])(\d{1,2})[./](\d{1,2})(?![\d,])\.?"), "md"),
+]
+_NOISE = re.compile(r"결제\s*완료|결제\s*취소|구매\s*확정|배송\s*완료|주문\s*상세|상세\s*보기|결제\s*내역|결제수단|머니\s*결제|\([월화수목금토일](요일)?\)|[월화수목금토일]요일|주문\s*번호\s*[\d\-]+|\d{1,2}:\d{2}(:\d{2})?")
+
+
+def parse_paste(text, year=None, today=None):
+    """페이 앱·웹에서 복사한 사용내역 글을 거래 목록으로.
+    한 줄에 '날짜 내용 금액'이 다 있거나, 날짜 줄 → 가게 이름 줄 → 금액 줄처럼 나뉘어 있어도 읽는다.
+    '충전' 줄은 통장 쪽에 이미 있으므로 건너뛰고, '취소·환불'은 음수로."""
+    today = today or datetime.now()
+    year = year or today.year
+    rows, skipped = [], []
+    cur, pend = None, []
+    for raw in (text or "").splitlines():
+        line = clean(raw)
+        if not line:
+            continue
+        work = line
+        d = None
+        am = None
+        for m in _AMT_RE.finditer(work):
+            am = m
+        amount = None
+        if am:
+            amount = int((am.group(1) or am.group(2)).replace(",", "").replace("−", "-"))
+            work = work[:am.start()] + " " + work[am.end():]
+        work = _NOISE.sub(" ", work)
+        for rx, kind in _DATE_RES:
+            m = rx.search(work)
+            if not m:
+                continue
+            try:
+                if kind == "ymd":
+                    d = datetime(int(m[1]), int(m[2]), int(m[3]))
+                elif kind == "yymd":
+                    d = datetime(2000 + int(m[1]), int(m[2]), int(m[3]))
+                else:
+                    d = datetime(year, int(m[1]), int(m[2]))
+                    if d > today + timedelta(days=1):
+                        d = datetime(year - 1, int(m[1]), int(m[2]))
+            except ValueError:
+                d = None
+                continue
+            work = work[:m.start()] + " " + work[m.end():]
+            break
+        if d:
+            cur = d
+        desc = re.sub(r"\s+", " ", work).strip(" -·|/:,")
+        if amount is None:
+            if desc and not re.fullmatch(r"[\d\s\-#]+", desc):
+                pend = (pend + [desc])[-2:]
+            continue
+        name = desc or " ".join(pend)
+        pend = []
+        if not cur:
+            skipped.append(dict(줄=line, 이유="날짜를 찾지 못함"))
+            continue
+        if amount == 0 or not name:
+            skipped.append(dict(줄=line, 이유="금액 또는 내용이 없음"))
+            continue
+        if re.search(r"충전|입금|송금받", name) and not re.search(r"충전소|주유", name):
+            skipped.append(dict(줄=line, 이유="충전·입금 줄 (통장 쪽에 이미 있음)"))
+            continue
+        if re.search(r"취소|환불", line):
+            amount = -abs(amount)
+        rows.append(dict(일시=cur, 내용=name[:60], 금액=amount))
+    return rows, skipped

@@ -51,7 +51,7 @@ function go(tab) {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
   document.querySelectorAll("main > section").forEach((s) => s.classList.toggle("hidden", s.id !== "tab-" + tab));
   history.replaceState(null, "", "#" + tab);
-  ({ home: loadHome, month: loadMonth, leaks: loadLeaks, subs: loadSubs, add: loadFiles, dict: loadDict, settings: loadSettings }[tab] || (() => {}))();
+  ({ home: loadHome, month: loadMonth, leaks: loadLeaks, subs: loadSubs, match: loadMatch, add: loadFiles, dict: loadDict, settings: loadSettings }[tab] || (() => {}))();
 }
 document.addEventListener("click", (e) => {
   const t = e.target.closest("[data-tab]"); if (t && t.closest("#tabs")) { if (ST.dictDirty && !confirm("계정사전에 저장하지 않은 변경이 있습니다. 나갈까요?")) return; ST.dictDirty = false; go(t.dataset.tab); }
@@ -181,18 +181,27 @@ function drawMonth() {
     `<tr class="sum"><td colspan="4">지출 합계</td><td class="num">${won(totalSp)}</td><td></td></tr></table></div></div>`;
   const spF = sp.filter(match);
   h += `<div class="card"><div class="sec-title" style="margin-top:0">③ 지출 상세 <span class="small muted">(주황 = 모르는 돈 · 노랑 = 이름으로 추정 · 줄을 누르면 계정 정하기)</span></div><div class="tbl-wrap"><table class="t"><tr><th>날짜</th><th>출처</th><th>계정</th><th>내용</th><th class="num">금액</th><th>근거</th></tr>` +
-    spF.map((t) => rowTr(t, [`<td>${t.일시.slice(5, 16)}</td>`, `<td>${esc(t.출처)}</td>`, `<td>${esc(acctOf(t))}</td>`, `<td>${esc(t.내용)}${t.내메모 ? `<div class="small muted">${esc(t.내메모)}</div>` : ""}</td>`, `<td class="num ${t.지출 < 0 ? "pos" : ""}">${won(t.지출)}</td>`, `<td class="small muted">${esc(t.근거 || (t.구분 === "확인필요" ? "맞는 규칙 없음 · 눌러서 정하기" : ""))}${t.확인상태 ? ' <span class="tag ok">확인</span>' : ""}</td>`],
-      t.구분 === "확인필요" ? "chk" : t.추정 && t.추정 !== "환불" ? "guess" : "")).join("") +
+    spF.map((t) => rowTr(t, [`<td>${t.일시.slice(5, 16)}</td>`, `<td>${esc(t.출처)}</td>`, `<td>${esc(acctOf(t))}</td>`, `<td>${esc(t.내용)}${t.내메모 ? `<div class="small muted">${esc(t.내메모)}</div>` : ""}</td>`, `<td class="num ${t.지출 < 0 ? "pos" : ""}">${won(t.지출)}</td>`, `<td class="small muted">${esc(fundNote(t) || t.근거 || (t.구분 === "확인필요" ? "맞는 규칙 없음 · 눌러서 정하기" : ""))}${t.확인상태 ? ' <span class="tag ok">확인</span>' : ""}</td>`],
+      t.구분 === "확인필요" || (t.구분 === "카드대금" && t.내역없음) ? "chk" : t.추정 && t.추정 !== "환불" ? "guess" : "")).join("") +
     `<tr class="sum"><td colspan="4">${q || f ? "찾은 것 합계" : "지출 합계"}</td><td class="num">${won(sum(spF, (t) => t.지출))}</td><td></td></tr></table></div></div>`;
   if (keep.length) h += `<div class="card"><div class="sec-title" style="margin-top:0">④ 저축·대출상환·자산거래</div><table class="t">` + keep.map((t) => rowTr(t, [`<td>${t.일시.slice(5, 10)}</td>`, `<td>${esc(t.구분)}</td>`, `<td>${esc(t.계정)}</td>`, `<td>${esc(t.내용)}</td>`, `<td class="num">${won(t.출금 - t.입금)}</td>`])).join("") + "</table></div>";
   h += `<div class="card"><details><summary class="sec-title" style="margin-top:0;cursor:pointer">⑤ 합계에서 뺀 거래 ${exc.length}건 — 주식 투입·회수, 내 계좌끼리 이체, 카드대금 (수입도 지출도 아님)</summary><table class="t"><tr><th>날짜</th><th>구분</th><th>계정</th><th>내용</th><th class="num">출금</th><th class="num">입금</th><th>이유</th></tr>` +
-    exc.map((t) => rowTr(t, [`<td>${t.일시.slice(5, 10)}</td>`, `<td>${esc(t.구분)}</td>`, `<td>${esc(t.계정)}</td>`, `<td>${esc(t.내용)}</td>`, `<td class="num">${t.출금 ? won(t.출금) : ""}</td>`, `<td class="num">${t.입금 ? won(t.입금) : ""}</td>`, `<td class="small">${esc(t.근거)}</td>`], "excl")).join("") + "</table></details></div>";
+    exc.map((t) => rowTr(t, [`<td>${t.일시.slice(5, 10)}</td>`, `<td>${esc(t.구분)}</td>`, `<td>${esc(t.계정)}</td>`, `<td>${esc(t.내용)}</td>`, `<td class="num">${t.출금 ? won(t.출금) : ""}</td>`, `<td class="num">${t.입금 ? won(t.입금) : ""}</td>`, `<td class="small">${esc(fundNote(t) || t.근거)}</td>`], "excl")).join("") + "</table></details></div>";
   $("monthBody").innerHTML = h;
   const c = $("clrF"); if (c) c.onclick = () => { ST.acctFilter = null; drawMonth(); };
   $("monthBody").querySelectorAll("tr[data-acct]").forEach((tr) => tr.onclick = () => { ST.acctFilter = tr.dataset.acct; drawMonth(); });
-  $("monthBody").querySelectorAll("tr[data-id]").forEach((tr) => tr.onclick = () => classifyDialog(rows.filter((t) => t.id === tr.dataset.id)));
+  $("monthBody").querySelectorAll("tr[data-id]").forEach((tr) => tr.onclick = () => {
+    const t = rows.find((x) => x.id === tr.dataset.id);
+    if (t && t.내역없음 != null) { go("match"); return; }  // 카드대금·페이 충전 → 맞추기 화면
+    classifyDialog([t]);
+  });
 }
-function acctOf(t) { return t.구분 === "확인필요" ? "확인필요(모르는 출금)" : t.계정; }
+function acctOf(t) { return t.구분 === "확인필요" ? "확인필요(모르는 출금)" : t.구분 === "카드대금" ? "카드대금(이용내역 없음)" : t.계정; }
+function fundNote(t) {
+  if (t.내역없음 == null) return "";
+  const what = t.구분 === "카드대금" ? "카드 이용내역" : "페이 사용내역";
+  return t.맞춤 ? `${won(t.출금)} 중 ${what}과 맞춘 ${won(t.맞춤)}` + (t.내역없음 ? ` · 내역 없음 ${won(t.내역없음)}` : " · 모두 맞춤") : `${won(t.출금)} — ${what} 없음`;
+}
 $("mSearch").oninput = () => drawMonth();
 $("prevM2").onclick = () => { stepMonth(-1); loadMonth(); };
 $("nextM2").onclick = () => { stepMonth(1); loadMonth(); };
@@ -216,6 +225,15 @@ async function classifyDialog(ts, after) {
   node.querySelector("#cAcct").value = t.계정 === "미분류" ? "" : t.계정;
   node.querySelector("#cMemo").value = t.내메모 || "";
   node.querySelector("#cAcct").focus();
+  const del = node.querySelector("#cDel");
+  if (ts.length === 1 && t.직접) {
+    del.classList.remove("hidden");
+    del.onclick = async () => {
+      if (!confirm("직접 넣은 이 내역을 지울까요?")) return;
+      const r = await api("/api/delete", { ids: [t.id] });
+      if (r.ok) { node.remove(); toast("지웠습니다"); saveMsg(r); await refreshAll(); if (after) after(); } else toast(r.error);
+    };
+  }
   node.querySelector("#cOk").onclick = async () => {
     const acct = node.querySelector("#cAcct").value.trim();
     if (!acct && !["본인이체", "카드대금", "투자", "투자회수"].includes(gu.value)) { toast("계정을 넣어 주세요"); return; }
@@ -233,19 +251,23 @@ async function refreshAll() {
 }
 
 /* ───────── 직접 입력 ───────── */
-async function manualDialog() {
+async function manualDialog(src) {
   const m = await meta(); const node = openModal("tplManual");
+  const ms = node.querySelector("#mSrc");
+  ms.innerHTML += (m.wallets || []).map((w) => `<option value="${esc(w)}">${esc(w)} 충전금으로 낸 것 (페이 사용내역)</option>`).join("");
+  if (typeof src === "string") ms.value = src;
   node.querySelector("#mDate").value = new Date().toISOString().slice(0, 10);
   node.querySelector("#mGu").innerHTML = m.gus.filter((g) => g !== "확인필요").map((g) => `<option>${g}</option>`).join("");
   node.querySelector("#mGu").value = "지출";
   node.querySelector("#mDir").onchange = (e) => node.querySelector("#mGu").value = e.target.value === "입금" ? "수입" : "지출";
   node.querySelector("#mOk").onclick = async () => {
     const r = await api("/api/manual", { date: node.querySelector("#mDate").value, direction: node.querySelector("#mDir").value, desc: node.querySelector("#mDesc").value,
-      amount: node.querySelector("#mAmt").value, 구분: node.querySelector("#mGu").value, 계정: node.querySelector("#mAcct").value, memo: node.querySelector("#mMemo").value });
+      amount: node.querySelector("#mAmt").value, 구분: node.querySelector("#mGu").value, 계정: node.querySelector("#mAcct").value, memo: node.querySelector("#mMemo").value,
+      source: ms.value });
     if (r.ok) { node.remove(); toast("넣었습니다"); saveMsg(r); refreshAll(); } else toast(r.error);
   };
 }
-$("manualBtn").onclick = manualDialog; $("manualBtn2").onclick = manualDialog;
+$("manualBtn").onclick = () => manualDialog(); $("manualBtn2").onclick = () => manualDialog();
 
 /* ───────── 새는 돈 ───────── */
 async function loadLeaks() {
@@ -290,6 +312,55 @@ async function loadSubs() {
       `<tr class="sum"><td colspan="5">진행 중인 것 합계</td><td class="num">${won(it.filter((s) => s.진행중).reduce((a, s) => a + s.월평균, 0))}</td><td class="num">${won(it.filter((s) => s.진행중).reduce((a, s) => a + s.연간, 0))}</td><td colspan="2"></td></tr>`
       : `<tr><td colspan="9" class="muted">아직 없습니다 (3개월 이상 쌓이면 보입니다)</td></tr>`);
 }
+
+/* ───────── 카드·페이 맞추기 ───────── */
+async function loadMatch() {
+  const r = await api("/api/matches"); ST.match = r;
+  const ps = $("paySel"), cur = ps.value;
+  ps.innerHTML = (r.wallets || []).map((w) => `<option ${w === cur ? "selected" : ""}>${esc(w)}</option>`).join("");
+  showPayHow();
+  const gs = r.groups || [];
+  $("matchSum").innerHTML = gs.length ? `<div class="tbl-wrap"><table class="t"><tr><th>카드·페이</th><th class="num">통장에서 나간 돈</th><th class="num">사용내역과 맞춤</th><th class="num">내역 없음</th><th class="num">아직 안 낸 사용액 / 충전 없이 쓴 돈</th><th>사용내역 기간</th></tr>` +
+    gs.map((g) => `<tr class="${g.내역없음 ? "chk" : ""}"><td><b>${esc(g.이름)}</b> <span class="tag">${g.종류}</span></td><td class="num">${won(g.결제합계)} <span class="muted small">${g.결제건수}건</span></td><td class="num">${won(g.맞춤)}</td><td class="num ${g.내역없음 ? "neg" : ""}">${won(g.내역없음)}</td><td class="num">${won(g.미결제)}</td><td class="small">${g.사용기간 ? g.사용기간.join(" ~ ") + ` · ${g.사용건수}건` : '<span class="neg">사용내역 없음</span>'}</td></tr>`).join("") + "</table></div>"
+    : "<p class='muted'>통장에서 나간 카드대금·페이 충전이 아직 없습니다.</p>";
+  $("matchGroups").innerHTML = gs.map((g, gi) => `<div class="card"><h2>${esc(g.이름)} <span class="tag">${g.종류}</span>
+      ${g.내역없음 ? `<span class="tag hi">내역 없음 ${won(g.내역없음)}</span>` : '<span class="tag ok">모두 맞춤</span>'}</h2>
+    <p class="sub">${g.종류 === "카드" ? "정기 결제일 대금은 결제일 약 2주 전까지 쓴 것을, 선결제(일부 입금)는 그날까지 쓴 것을 오래된 것부터 갚은 것으로 맞춥니다." : "충전한 돈이 그 뒤 사용내역에 쓰인 것으로 맞춥니다. 남은 '내역 없음'은 페이에 남아 있는 돈이거나 아직 안 넣은 사용내역입니다."}</p>
+    <div class="tbl-wrap"><table class="t"><tr><th>날짜</th><th>통장</th><th>내용</th><th class="num">나간 돈</th><th class="num">맞춤</th><th class="num">내역 없음</th></tr>` +
+    g.funds.map((t) => `<tr class="${t.내역없음 ? "chk" : ""}"><td class="nw">${t.일시.slice(0, 10)}</td><td class="nw">${esc(t.출처)}</td><td class="nw">${esc(t.내용)}</td><td class="num">${won(t.출금)}</td><td class="num">${won(t.맞춤)}</td><td class="num ${t.내역없음 ? "neg" : ""}">${won(t.내역없음)}</td></tr>
+      <tr class="${t.내역없음 ? "chk" : ""}"><td colspan="6" class="small muted" style="padding-top:0">${t.맞춘내역 ? "↳ " + esc(t.맞춘내역) : "↳ 이 돈으로 무엇을 갚았는지(샀는지) 사용내역이 없습니다"}</td></tr>`).join("") + "</table></div>" +
+    (g.open_use.length ? `<details style="margin-top:8px"><summary class="small">${g.종류 === "카드" ? "아직 결제 안 된 카드 사용" : "충전 없이 쓴 것(포인트·연결카드 등)"} ${g.open_use.length}건 ${won(g.미결제)}</summary><table class="t">` +
+      g.open_use.map((t) => `<tr><td>${t.일시.slice(0, 10)}</td><td>${esc(t.내용)}</td><td>${esc(t.계정)}</td><td class="num">${won(t.미결제)}</td></tr>`).join("") + "</table></details>" : "") +
+    (g.내역없음 ? `<div class="how" style="margin-top:10px"><b>내역 확인 방법</b> · ${esc(g.how)}</div>` : "") +
+    (g.종류 === "페이" ? `<div style="margin-top:8px"><button class="btn sm primary" data-pay="${esc(g.이름)}">${esc(g.이름)} 사용내역 넣기</button></div>` : "") + "</div>").join("");
+  $("matchGroups").querySelectorAll("[data-pay]").forEach((b) => b.onclick = () => { $("paySel").value = b.dataset.pay; showPayHow(); $("payText").focus(); $("payBox").scrollIntoView({ behavior: "smooth" }); });
+}
+function showPayHow() { const w = $("paySel").value; $("payHow").textContent = (ST.match && ST.match.pay_how[w]) || ""; }
+$("paySel").onchange = showPayHow;
+$("payOne").onclick = () => manualDialog($("paySel").value);
+$("payParse").onclick = async () => {
+  const r = await api("/api/paste_parse", { text: $("payText").value });
+  ST.payRows = r.rows || [];
+  $("payMsg").textContent = `${ST.payRows.length}건 읽음` + (r.skipped && r.skipped.length ? ` · ${r.skipped.length}줄 건너뜀` : "");
+  if (!ST.payRows.length) { $("payPreview").innerHTML = "<p class='neg small'>날짜와 금액이 있는 줄을 찾지 못했습니다. 한 줄에 '날짜 내용 금액' 형태로 고쳐 붙여 보세요.</p>"; return; }
+  $("payPreview").innerHTML = `<div class="tbl-wrap"><table class="t"><tr><th>날짜</th><th>내용</th><th class="num">금액</th><th>계정(비우면 자동)</th><th></th></tr>` +
+    ST.payRows.map((x, i) => `<tr data-i="${i}"><td><input type="date" data-k="date" value="${x.date}"></td><td><input data-k="desc" value="${esc(x.desc)}" style="width:100%"></td>
+      <td class="num"><input data-k="amount" value="${x.amount}" style="width:100px;text-align:right"></td><td><input data-k="계정" list="acctList" style="width:120px"></td>
+      <td><button class="btn sm danger" data-rm>✕</button></td></tr>`).join("") + "</table></div>" +
+    (r.skipped && r.skipped.length ? `<details class="small"><summary>건너뛴 줄</summary>${r.skipped.map((x) => `<div>${esc(x.줄)} — ${esc(x.이유)}</div>`).join("")}</details>` : "") +
+    `<div class="row" style="margin-top:8px"><button class="btn primary" id="paySave">${esc($("paySel").value)} 사용내역으로 ${ST.payRows.length}건 저장</button><span class="small muted">취소·환불은 금액 앞에 - (빼기)</span></div>`;
+  $("payPreview").querySelectorAll("tr[data-i]").forEach((tr) => {
+    const i = +tr.dataset.i;
+    tr.querySelectorAll("[data-k]").forEach((inp) => inp.oninput = () => { ST.payRows[i][inp.dataset.k] = inp.value; });
+    tr.querySelector("[data-rm]").onclick = () => { ST.payRows[i] = null; tr.remove(); };
+  });
+  $("paySave").onclick = async () => {
+    const rows = ST.payRows.filter(Boolean);
+    const r2 = await api("/api/pay_add", { source: $("paySel").value, rows });
+    if (r2.ok) { toast(`${r2.added}건 저장${r2.skipped ? ` (이미 있던 ${r2.skipped}건 제외)` : ""} — 충전금과 다시 맞췄습니다`); saveMsg(r2); $("payText").value = ""; $("payPreview").innerHTML = ""; $("payMsg").textContent = ""; ST.meta = null; refreshAll(); }
+    else toast(r2.error);
+  };
+};
 
 /* ───────── 내역 넣기 ───────── */
 const drop = $("drop");

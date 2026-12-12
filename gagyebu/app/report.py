@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """연도별 엑셀(개인월간표_YYYY.xlsx) 만들기.
 
-시트 순서: 연간요약 → 01월 … 12월(월계표) → 확인필요 → 정기결제 → 거래원장 → 가져온파일 → 계정사전(맨 끝)
+시트 순서: 연간요약 → 01월 … 12월(월계표) → 확인필요 → 정기결제 → 카드·페이 → 거래원장 → 가져온파일 → 계정사전(맨 끝)
  - 월계표: 맨 위 몇 줄은 입금(수입), 그 아래는 계정별 지출 요약과 지출 상세 (지출이 대부분이므로)
  - 거래원장·계정사전이 이 프로그램의 데이터(DB)입니다. 월계표·연간요약은 거기서 매번 새로 만듭니다.
 """
@@ -14,6 +14,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
 import analysis as A
+import match as MT
 from classify import (GU_ALL, GU_CHECK, GU_EXCLUDED, GU_INCOME, GU_LOAN, GU_SAVE, GU_ASSET, GU_SPEND, account_group)
 
 LEDGER = "거래원장"
@@ -165,8 +166,14 @@ def month_sheet(wb, key, mt, prev_accts, ytd_accts, ytd, period, settings):
     first = r
     for t in sp:
         chk = t["구분"] == GU_CHECK
+        if "_내역없음" in t:
+            chk = chk or t["_내역없음"] > 0 and t["구분"] != GU_SPEND
+            note = (f"{t['출금']:,}원 중 사용내역과 맞춘 {t['_맞춤']:,}원 빼고 남은 {t['_내역없음']:,}원 ('카드·페이' 시트)"
+                    if t["_맞춤"] else f"{t['출금']:,}원 — 사용내역 없음 ('카드·페이' 시트)")
+        else:
+            note = t.get("내메모") or t["근거"]
         vals = [_d(t), t["출처"], "확인필요" if chk else t.get("대분류", ""), A.spend_account(t), t["내용"],
-                A.spend_amount(t), "" if chk else t.get("고정변동", ""), t.get("내메모") or t["근거"], t.get("확인상태", "")]
+                A.spend_amount(t), "" if chk else t.get("고정변동", ""), note, t.get("확인상태", "")]
         for j, v in enumerate(vals, 1):
             c = ws.cell(r, j, v)
             if chk:
@@ -202,7 +209,10 @@ def month_sheet(wb, key, mt, prev_accts, ytd_accts, ytd, period, settings):
     r += 1
     first = r
     for t in sorted(exc, key=lambda t: t["일시"]):
-        for j, v in enumerate([_d(t), t["출처"], t["구분"], t["계정"], t["내용"], t["출금"], t["입금"], t["근거"]], 1):
+        why = t["근거"]
+        if "_내역없음" in t:
+            why = f"카드 이용내역과 맞춤 {t['_맞춤']:,}원" + (f" · 내역 없음 {t['_내역없음']:,}원은 지출에 넣음" if t["_내역없음"] else "")
+        for j, v in enumerate([_d(t), t["출처"], t["구분"], t["계정"], t["내용"], t["출금"], t["입금"], why], 1):
             c = ws.cell(r, j, v)
             c.fill = GRAY_FILL
         _money(ws.cell(r, 6))
@@ -358,6 +368,51 @@ def subs_sheet(wb, subs):
     ws.freeze_panes = "A5"
 
 
+def match_sheet(wb, matches, all_txns, year):
+    ws = wb.create_sheet("카드·페이")
+    ws.cell(1, 1, "카드대금·페이 충전 맞추기 — 통장에서 나간 큰 돈이 실제로 무엇에 쓰였는지").font = TITLE_FONT
+    ws.cell(2, 1, "통장의 카드대금(일부·선결제·전체결제)과 페이 충전을 카드 이용내역·페이 사용내역과 날짜 순서로 맞춥니다. "
+                  "맞춘 만큼은 사용 건이 지출로 잡히고, '내역 없음'은 일단 지출에 넣고 확인 목록에 올립니다.").font = MUTED
+    by_id = {t["ID"]: t for t in all_txns}
+    r = 4
+    shown = False
+    for m in matches:
+        funds = [by_id[i] for i in m["fund_ids"] if i in by_id and int(by_id[i]["월"][:4]) == year]
+        if not funds:
+            continue
+        shown = True
+        ws.cell(r, 1, f"{m['이름']} ({m['종류']}) — 위 합계는 전체 기간, 아래 표는 {year}년분").font = SEC_FONT
+        r += 1
+        last_lbl = "아직 안 낸 사용액" if m["종류"] == "카드" else "충전 없이 쓴 금액(포인트 등)"
+        _kpis(ws, r, [("사용내역 합계", m["사용합계"], None), ("결제·충전 합계", m["결제합계"], None), ("맞춘 금액", m["맞춤"], None),
+                      ("내역 없음", m["내역없음"], None), (last_lbl, m["미결제"], None),
+                      ("사용내역 기간", " ~ ".join(m["사용기간"]) if m["사용기간"] else "없음", "@")])
+        r += 3
+        _hdr(ws, r, ["날짜", "통장", "내용", "결제·충전", "맞춘 금액", "내역 없음", "맞춘 사용내역 (날짜 가맹점 금액)"])
+        r += 1
+        first = r
+        for t in funds:
+            vals = [_d(t), t["출처"], t["내용"], t["출금"], t["_맞춤"], t["_내역없음"], MT.describe_links(t, by_id, 15)]
+            for j, v in enumerate(vals, 1):
+                c = ws.cell(r, j, v)
+                c.alignment = Alignment(vertical="top", wrap_text=(j == 7))
+                if t["_내역없음"]:
+                    c.fill = WARN_FILL
+            for j in (4, 5, 6):
+                _money(ws.cell(r, j))
+            r += 1
+        _sum_row(ws, r, first, r - 1, [4, 5, 6], label="합계")
+        r += 3
+    if not shown:
+        ws.cell(4, 1, "통장에서 나간 카드대금·페이 충전이 없습니다.")
+    _widths(ws, [16, 16, 22, 15, 15, 15, 90])
+    ws.freeze_panes = "A4"
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+
+
 # ───────────────────────── 데이터 시트 ─────────────────────────
 def ledger_sheet(wb, txns):
     ws = wb.create_sheet(LEDGER)
@@ -413,7 +468,7 @@ def dict_sheet(wb, dictionary):
     ws.sheet_properties.tabColor = "1F3A5F"
 
 
-def build_workbook(year, all_txns, starts, dictionary, files, leaks_items, subs, settings):
+def build_workbook(year, all_txns, starts, dictionary, files, leaks_items, subs, settings, matches=None):
     """한 해 엑셀 통합문서를 만든다. all_txns: 분류·월 배정이 끝난 전체 거래(전년 비교용 포함)"""
     from classify import period_of
     months_all = A.by_month(all_txns)
@@ -437,6 +492,7 @@ def build_workbook(year, all_txns, starts, dictionary, files, leaks_items, subs,
         month_sheet(wb, key, mt, prev, [[k, v[0], v[1]] for k, v in ytd_acct.items()], ytd, periods[key], settings)
     check_sheet(wb, leaks_items, year)
     subs_sheet(wb, subs)
+    match_sheet(wb, matches or [], all_txns, year)
     ledger_sheet(wb, year_txns)
     files_sheet(wb, files)
     dict_sheet(wb, dictionary)

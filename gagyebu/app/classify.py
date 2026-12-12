@@ -83,7 +83,7 @@ DEFAULT_RULES = [
     ("자동이체&카카오페이", "카카오뱅크", "출금", GU_INVEST, "카카오페이 자동이체(주식)"),
     ("토뱅", "카카오뱅크", "출금", GU_INVEST, "토스뱅크 자동이체(주식)"),
     ("네이버페이", "계좌", "전체", GU_SPEND, "페이충전-네이버페이"),
-    ("쿠팡", "계좌", "전체", GU_SPEND, "페이충전-쿠팡"),
+    ("쿠팡", "계좌", "전체", GU_SPEND, "페이충전-쿠팡페이"),
     ("스마일", "계좌", "전체", GU_SPEND, "페이충전-스마일페이"),
     ("토스페이", "계좌", "전체", GU_SPEND, "페이충전-토스페이"),
     ("카카오페이|카카오T포인트", "계좌", "전체", GU_SPEND, "페이충전-카카오페이"),
@@ -188,7 +188,7 @@ def src_ok(src, t, card):
 
 def is_card_txn(t):
     src = t.get("출처", "")
-    return src.endswith("카드") or "체크" in t.get("거래구분", "")
+    return src.endswith("카드") or "체크" in t.get("거래구분", "") or t.get("거래구분") == "페이사용"
 
 
 def _match(kw_field, text):

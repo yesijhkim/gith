@@ -9,6 +9,7 @@
     <button data-tab="month">월계표</button>
     <button data-tab="leaks">새는 돈 점검<span class="badge hidden" id="leakBadge"></span></button>
     <button data-tab="subs">정기결제</button>
+    <button data-tab="match">카드·페이</button>
     <button data-tab="add">내역 넣기</button>
     <button data-tab="dict">계정사전</button>
     <button data-tab="settings">설정</button>
@@ -79,11 +80,29 @@
     <div class="tbl-wrap"><table class="t" id="subTable"></table></div></div></section>
 
   <!-- 넣기 -->
+  <section id="tab-match" class="hidden">
+    <div class="card"><h2>카드대금·페이 충전 맞추기</h2>
+      <p class="sub">통장에 '현대카드 900,000', '쿠팡페이 100,000'처럼 한 줄로만 찍힌 돈이 실제로 무엇에 쓰였는지 맞춥니다.
+        카드는 일부 입금(선결제)·전체 결제 모두 날짜 순서로 카드 이용내역과 맞추고, 페이는 충전한 돈을 사용내역과 맞춥니다.
+        맞춘 만큼은 실제 사용 건(가맹점별 계정)으로 지출에 잡히고, 맞추지 못한 <b>내역 없음</b>은 일단 지출에 넣고 [새는 돈 점검]에 올립니다.</p>
+      <div id="matchSum"></div></div>
+    <div id="matchGroups"></div>
+    <div class="card" id="payBox"><h2>페이 사용내역 넣기</h2>
+      <p class="sub">페이 앱·웹의 결제내역(충전금 사용내역) 화면을 복사해 아래에 붙여넣으면 날짜·내용·금액을 읽어 미리 보여 줍니다.
+        <b>페이에 연결한 신용카드로 낸 건은 카드 명세서에 이미 있으니 빼고</b>, 충전금(머니·캐시)으로 낸 것만 넣으세요. '충전' 줄은 자동으로 건너뜁니다.</p>
+      <div class="row"><label>어느 페이 <select id="paySel"></select></label><button class="btn sm" id="payOne">한 건 직접 넣기</button></div>
+      <div id="payHow" class="banner info small" style="margin:10px 0"></div>
+      <textarea id="payText" rows="8" style="width:100%" placeholder="예)&#10;2026.03.05 쿠팡 생수 2L 12,000원&#10;3월 7일&#10;스타벅스 강남점&#10;6,500원"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn" id="payParse">읽어 보기</button><span id="payMsg" class="small muted"></span></div>
+      <div id="payPreview"></div>
+    </div>
+  </section>
+
   <section id="tab-add" class="hidden">
     <div class="card"><h2>은행·카드 거래내역 넣기</h2>
       <p class="sub">은행·카드 사이트에서 받은 엑셀(xls·xlsx)이나 CSV를 끌어다 놓거나 눌러서 고르세요. 여러 개 한꺼번에 됩니다. 기간이 겹쳐도 같은 거래는 한 번만 들어갑니다.</p>
       <div class="row" style="margin-bottom:10px"><label class="small muted">어느 은행/카드?</label>
-        <select id="srcSel"><option value="자동">자동으로 알아보기</option><option>우리은행</option><option>카카오뱅크</option><option>현대카드</option><option value="기타">그 밖의 은행·카드</option></select>
+        <select id="srcSel"><option value="자동">자동으로 알아보기</option><option>우리은행</option><option>카카오뱅크</option><option>현대카드</option><option value="기타">그 밖의 은행·카드</option><option value="쿠팡페이">쿠팡페이 사용내역 파일</option><option value="네이버페이">네이버페이 사용내역 파일</option><option value="카카오페이">카카오페이 사용내역 파일</option></select>
         <input id="srcOther" class="hidden" placeholder="은행 이름 (예: 국민은행)"></div>
       <div class="drop" id="drop">여기에 파일을 끌어다 놓거나 <b>눌러서 고르기</b><br><span class="small">카카오뱅크처럼 비밀번호가 걸린 파일은 비밀번호를 물어봅니다 (비밀번호는 저장하지 않음)</span></div>
       <input type="file" id="fileIn" multiple accept=".xls,.xlsx,.csv" class="hidden">
@@ -152,9 +171,10 @@
   <label class="small"><input type="radio" name="cScope" value="all" checked> 같은 이름의 거래 모두 — 계정사전에 저장해서 다음부터 자동</label><br>
   <label class="small"><input type="radio" name="cScope" value="one"> 이 거래만</label>
   <label class="f">메모 (선택)</label><input id="cMemo" style="width:100%">
-  <div class="actions"><button class="btn" data-close>취소</button><button class="btn primary" id="cOk">저장</button></div></div></div></template>
+  <div class="actions"><button class="btn danger hidden" id="cDel" style="margin-right:auto">직접 넣은 이 내역 지우기</button><button class="btn" data-close>취소</button><button class="btn primary" id="cOk">저장</button></div></div></div></template>
 <template id="tplManual"><div class="modal-bg"><div class="modal" role="dialog" aria-modal="true">
   <h3>직접 입력</h3>
+  <label class="f">어디서 낸 돈</label><select id="mSrc" style="width:100%"><option value="">현금·기타 (통장·카드에 안 남는 돈)</option></select>
   <div class="row"><div><label class="f">날짜</label><input id="mDate" type="date"></div>
     <div><label class="f">나간 돈 / 들어온 돈</label><select id="mDir"><option value="출금">나간 돈</option><option value="입금">들어온 돈</option></select></div></div>
   <label class="f">내용</label><input id="mDesc" style="width:100%" placeholder="예: 시장 현금 장보기">

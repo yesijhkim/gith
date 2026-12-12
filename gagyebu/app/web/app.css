@@ -119,8 +119,8 @@ table.t tr.excl td { color: var(--ink-2); }
 .leak .title { font-weight: 700; font-size: 15px; }
 .leak .amt { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
 .leak .guess { margin: 6px 0 4px; }
-.leak .how { font-size: 13px; color: var(--ink-2); background: var(--surface-2); padding: 8px 10px; border-radius: 8px; margin: 6px 0; }
-.leak .how b { color: var(--ink); }
+.leak .how, .card .how { font-size: 13px; color: var(--ink-2); background: var(--surface-2); padding: 8px 10px; border-radius: 8px; margin: 6px 0; }
+.leak .how b, .card .how b { color: var(--ink); }
 
 /* 넣기 */
 .drop { border: 2px dashed var(--line); border-radius: 12px; padding: 28px; text-align: center; color: var(--ink-2); cursor: pointer; }
@@ -148,3 +148,4 @@ table.t tr.excl td { color: var(--ink-2); }
 .qr { background: #fff; display: inline-block; padding: 6px; border-radius: 8px; }
 .code { font-family: ui-monospace, Consolas, monospace; letter-spacing: 1px; background: var(--surface-2); padding: 4px 8px; border-radius: 6px; word-break: break-all; }
 ol.steps { padding-left: 20px; } ol.steps li { margin: 6px 0; }
+.nw { white-space: nowrap; }

@@ -26,6 +26,7 @@ import openpyxl
 import analysis as A
 import classify as C
 import config
+import match as MT
 import parsers as P
 import report as R
 
@@ -240,10 +241,11 @@ class Store:
         txns = [dict(t) for t in raw]
         dic = [dict(e) for e in dictionary]
         C.classify(txns, dic, s)
+        matches = MT.reconcile(txns)
         starts = C.assign_months(txns, s)
         subs = A.subscriptions(txns)
-        items = A.leaks(txns, subs, s)
-        return dict(txns=txns, dictionary=dic, files=files, starts=starts, subs=subs, leaks=items, settings=s)
+        items = A.sort_leaks(A.leaks(txns, subs, s) + A.match_leaks(txns, matches))
+        return dict(txns=txns, dictionary=dic, files=files, starts=starts, subs=subs, leaks=items, settings=s, matches=matches)
 
     # ───────── 쓰기 ─────────
     def _commit(self, raw, dictionary, files):
@@ -292,7 +294,8 @@ class Store:
         lockf = os.path.join(d, "~$" + os.path.basename(path))
         if os.path.exists(lockf):
             raise PermissionError("엑셀에서 열려 있음")
-        wb = R.build_workbook(year, st["txns"], st["starts"], st["dictionary"], st["files"], st["leaks"], st["subs"], st["settings"])
+        wb = R.build_workbook(year, st["txns"], st["starts"], st["dictionary"], st["files"], st["leaks"], st["subs"], st["settings"],
+                              st.get("matches"))
         tmp = os.path.join(d, f".저장중_{year}_{os.getpid()}.xlsx")
         wb.save(tmp)
         # 저장한 파일을 다시 열어 거래 수 검사 (깨진 파일로 바꿔치기 방지)
@@ -361,6 +364,13 @@ class Store:
             if any(f.get("서명") == sig for f in self._files):
                 return dict(dup=True)
             src, txns = P.parse_file(content, name, password, source)
+            if source.endswith("페이") or source in ("온누리상품권",):
+                # 페이 사용내역 파일: 충전 줄은 통장 쪽에 이미 있으므로 빼고, 나머지는 그 페이의 사용 건
+                src = source
+                txns = [dict(t, 출처=source, 거래구분="페이사용") for t in txns
+                        if not (t["입금"] > 0 and re.search(r"충전|입금", t["내용"] + t.get("거래구분", "")))]
+                if not txns:
+                    raise P.NotBankFile("사용내역 줄을 찾지 못했습니다")
             now = datetime.now().strftime("%Y-%m-%d %H:%M")
             kept = defaultdict(int)
             for t in self._raw:
@@ -382,18 +392,44 @@ class Store:
             res = self._commit(raw, list(self._dict), files)
             return dict(dup=False, rows=len(txns), new=new, source=src, period=files[-1]["기간"], **res)
 
-    def add_manual(self, dt, desc, amount, direction, gu="", acct="", memo=""):
+    def _manual_txn(self, raw, dt, desc, amount, direction, gu="", acct="", memo="", source=""):
+        """직접 입력 한 건. source = '' (현금 등) 또는 페이 이름(예: 쿠팡페이 → 그 페이의 사용내역)"""
+        pay = bool(source) and source not in ("수기", "현금")
+        t = dict(일시=dt, 출처=source if pay else "수기", 거래구분="페이사용" if pay else "직접입력", 내용=P.clean(desc), 기관="",
+                 메모="", 출금=amount if direction == "출금" else 0, 입금=amount if direction == "입금" else 0, 잔액=None,
+                 지정구분=gu, 지정계정=acct, 확인상태="", 내메모=memo,
+                 원본파일=f"{source} 사용내역 입력" if pay else "화면에서 직접 입력",
+                 가져온시각=datetime.now().strftime("%Y-%m-%d %H:%M"))
+        k = t["출처"] + "|" + base_key(t)
+        n = 1 + sum(1 for x in raw if x["ID"].startswith("M" + make_id(k, 1)[:12]))
+        t["ID"] = "M" + make_id(k, n)
+        return t
+
+    def add_manual(self, dt, desc, amount, direction, gu="", acct="", memo="", source=""):
         """현금 등 직접 입력"""
         with self.lock:
             self._load()
-            t = dict(일시=dt, 출처="수기", 거래구분="직접입력", 내용=P.clean(desc), 기관="", 메모="",
-                     출금=amount if direction == "출금" else 0, 입금=amount if direction == "입금" else 0, 잔액=None,
-                     지정구분=gu, 지정계정=acct, 확인상태="", 내메모=memo, 원본파일="화면에서 직접 입력",
-                     가져온시각=datetime.now().strftime("%Y-%m-%d %H:%M"))
-            k = "수기|" + base_key(t)
-            n = 1 + sum(1 for x in self._raw if x["ID"].startswith("M" + make_id(k, 1)[:12]))
-            t["ID"] = "M" + make_id(k, n)
+            t = self._manual_txn(self._raw, dt, desc, amount, direction, gu, acct, memo, source)
             return self._commit(self._raw + [t], list(self._dict), list(self._files))
+
+    def add_many(self, rows, source):
+        """페이 사용내역 여러 건 (붙여넣기). rows: [{일시, 내용, 금액(취소는 음수), 계정?}]"""
+        with self.lock:
+            self._load()
+            raw = list(self._raw)
+            have = {(x["출처"], base_key(x)) for x in raw}
+            added = skipped = 0
+            for r in rows:
+                amt = int(r["금액"])
+                t = self._manual_txn(raw, r["일시"], r["내용"], abs(amt), "출금" if amt > 0 else "입금",
+                                     "지출" if r.get("계정") else "", r.get("계정") or "", "", source)
+                if (t["출처"], base_key(t)) in have:  # 이미 넣은 것 (같은 내용을 두 번 붙여넣음)
+                    skipped += 1
+                    continue
+                raw.append(t)
+                added += 1
+            res = self._commit(raw, list(self._dict), list(self._files))
+            return dict(added=added, skipped=skipped, **res)
 
     def delete_txns(self, ids):
         with self.lock:

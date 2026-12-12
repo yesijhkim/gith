@@ -53,7 +53,7 @@ const Charts = (() => {
       const y = i * rowH + 4, bw = Math.max(2, (Math.max(d.value, 0) / max) * (W - labW - valW - 8));
       const g = el("g", { class: "bar-row", style: d.onClick ? "cursor:pointer" : "" }, svg);
       const lab = el("text", { x: labW - 8, y: y + 15, "text-anchor": "end", class: "lbl" }, g);
-      lab.textContent = d.label.length > 14 ? d.label.slice(0, 13) + "…" : d.label;
+      const mx = Math.max(4, Math.floor((labW - 10) / 12)); lab.textContent = d.label.length > mx ? d.label.slice(0, mx - 1) + "…" : d.label;
       el("path", { d: barPathH(labW, y + 5, bw, 14, 4), fill: d.color || "var(--s1)" }, g);
       const v = el("text", { x: labW + bw + 6, y: y + 15 }, g);
       v.textContent = short(d.value);

@@ -9,10 +9,14 @@ from classify import (GU_INCOME, GU_SPEND, GU_SAVE, GU_INVEST, GU_RETURN, GU_OWN
                       GU_CHECK, is_card_txn, norm_name)
 
 CHECK_ACCT = "확인필요(모르는 출금)"
+CARD_NODETAIL = "카드대금(이용내역 없음)"
 
 
 def spend_amount(t):
-    """지출 합계에 들어가는 금액 (확인필요 출금도 일단 나간 돈으로 넣음)"""
+    """지출 합계에 들어가는 금액 (확인필요 출금도 일단 나간 돈으로 넣음)
+    카드대금·페이 충전은 사용내역과 맞춘 뒤 '내역없음' 부분만 (나머지는 사용 건이 지출로 잡힘)"""
+    if "_내역없음" in t:
+        return t["_내역없음"]
     if t["구분"] == GU_SPEND:
         return t["금액"]
     if t["구분"] == GU_CHECK and t["출금"] > 0:
@@ -21,6 +25,8 @@ def spend_amount(t):
 
 
 def spend_account(t):
+    if t["구분"] == GU_CARDPAY:
+        return CARD_NODETAIL
     return CHECK_ACCT if t["구분"] == GU_CHECK else t["계정"]
 
 
@@ -63,6 +69,16 @@ def summarize(txns):
             s["자산거래"] += t["금액"]
         elif g == GU_CARDPAY:
             s["카드대금"] += t["금액"]
+            a = spend_amount(t)
+            if a:  # 카드 이용내역으로 설명되지 않는 카드대금 → 일단 지출, 확인 필요
+                s["지출"] += a
+                s["변동비"] += a
+                s["카드내역없음"] += a
+                s["확인필요출금"] += a
+                s["확인필요건수"] += 1
+                acct[CARD_NODETAIL][0] += a
+                acct[CARD_NODETAIL][1] += 1
+                group["확인필요"] += a
         elif g == GU_OWN:
             s["본인이체"] += abs(t["금액"])
         if t.get("추정") and g == GU_SPEND:
@@ -187,8 +203,72 @@ HOW = {
     "큰지출": "이 계정의 평소 금액보다 훨씬 큽니다. 맞는 결제인지, 할부·잘못된 금액은 아닌지 확인하세요.",
     "정기": "매달 같은 금액이 나갑니다. 지금도 쓰고 있는 서비스인지 확인하고, 안 쓰면 해지하세요. 1년이면 연간 금액만큼 나갑니다.",
     "새가맹점": "이번에 처음 나온 곳입니다. 아는 결제인지만 확인하면 됩니다.",
+    "카드대금": "카드사 앱(현대카드 앱 등) → 이용내역 → 이 결제 전 기간을 조회 → 엑셀로 저장해 [내역 넣기]에 넣으면 자동으로 맞춰집니다. "
+              "선결제·즉시결제(일부 입금)는 카드 앱 → 결제 → 선결제/즉시결제 내역에서 어떤 이용 건을 갚았는지 볼 수 있습니다. "
+              "연회비·할부수수료·리볼빙(일부결제금액 이월) 이자도 여기에 섞일 수 있으니 카드 명세서의 '수수료/이자' 칸도 확인하세요.",
     "추정": "이름만 보고 계정을 추정했습니다. 맞으면 [맞음]을, 다르면 계정을 골라 주세요. 한 번 정하면 계정사전에 저장되어 다음부터 자동으로 분류됩니다.",
 }
+
+PAY_HOW = {
+    "쿠팡페이": "쿠팡 앱 → 마이쿠팡 → 쿠페이(쿠팡페이) → 쿠페이 머니 → 이용내역에서 충전·사용 내역을 봅니다. 산 물건은 마이쿠팡 → 주문목록.",
+    "네이버페이": "네이버 앱 → 네이버페이 → 결제내역(또는 PC의 pay.naver.com → 결제내역). 충전금은 '포인트·머니 → 머니 이용내역'.",
+    "카카오페이": "카카오톡 → 더보기 → 페이(또는 카카오페이 앱) → 페이머니/자산 → 거래내역. 결제한 곳은 '결제내역'.",
+    "토스페이": "토스 앱 → 전체 → 토스페이 → 결제 내역(토스머니 충전은 토스 앱 → 내 계좌 → 토스머니 내역).",
+    "스마일페이": "G마켓·옥션 앱 → 나의 쇼핑 → 스마일페이 → 이용내역(스마일캐시 충전·사용).",
+    "온누리상품권": "온누리상품권 앱(또는 충전한 페이 앱) → 이용내역.",
+}
+PAY_HOW_COMMON = ("메뉴 이름은 앱 버전에 따라 조금 다를 수 있습니다. 사용내역을 화면에서 복사해 [카드·페이 맞추기 → 사용내역 붙여넣기]에 붙이거나 "
+                  "하나씩 직접 넣으면, 충전한 돈이 어디에 쓰였는지 자동으로 맞춰집니다. (페이에 연결한 신용카드로 낸 건은 카드 명세서에 이미 있으니 넣지 마세요.)")
+
+
+def pay_how(name):
+    for k, v in PAY_HOW.items():
+        if k[:2] in name:
+            return v + " " + PAY_HOW_COMMON
+    return "해당 페이 앱 → 결제내역/충전금(머니) 이용내역에서 확인하세요. " + PAY_HOW_COMMON
+
+
+def match_leaks(txns, matches):
+    """카드대금·페이 충전 중 사용내역으로 설명되지 않는 돈"""
+    by_id = {t["ID"]: t for t in txns}
+    items = []
+    for m in matches:
+        funds = [by_id[i] for i in m["fund_ids"] if i in by_id and by_id[i].get("_내역없음", 0) >= 1000]
+        if not funds:
+            continue
+        if m["종류"] == "카드":
+            first = datetime.strptime(m["사용기간"][0], "%Y-%m-%d") if m["사용기간"] else None
+            last = datetime.strptime(m["사용기간"][1], "%Y-%m-%d") if m["사용기간"] else None
+            for t in funds:
+                x = t["_내역없음"]
+                if not first:
+                    g = f"{m['이름']} 이용내역 파일을 아직 넣지 않아 무엇에 쓴 돈인지 모름"
+                elif t["일시"] <= first + timedelta(days=45):
+                    g = f"카드 이용내역 파일 시작({m['사용기간'][0]}) 전에 쓴 금액의 결제로 보임 — 그 전 달 이용내역을 넣으면 맞춰짐"
+                elif t["일시"] > last + timedelta(days=20):
+                    g = f"마지막 이용내역({m['사용기간'][1]}) 이후 기간의 카드 이용내역 파일이 빠짐"
+                else:
+                    g = "이용내역 중 빠진 기간이 있거나 연회비·할부수수료·이자"
+                items.append(dict(종류="카드대금 내역 없음", 중요도="높음",
+                                  제목=f"{m['이름']} 결제 {t['출금']:,}원 중 {x:,}원", 추정=g, 확인방법=HOW["카드대금"], 금액=x,
+                                  날짜=t["일시"].strftime("%Y-%m-%d"), 월=t["월"], ids=[t["ID"]],
+                                  확인완료=t.get("확인상태") == "확인완료"))
+        else:
+            x = sum(t["_내역없음"] for t in funds)
+            g = ("충전한 돈으로 무엇을 샀는지 아직 입력되지 않음" if not m["사용건수"] else
+                 "아직 안 쓴 충전금(페이에 남은 돈)이거나 사용내역 입력이 빠짐")
+            items.append(dict(종류="페이 사용내역 없음", 중요도="보통",
+                              제목=f"{m['이름']} 충전·결제 {len(funds)}건 중 {x:,}원", 추정=g, 확인방법=pay_how(m["이름"]), 금액=x,
+                              날짜=min(t["일시"] for t in funds).strftime("%Y-%m-%d"), 월=funds[-1]["월"],
+                              ids=[t["ID"] for t in funds], 확인완료=all(t.get("확인상태") == "확인완료" for t in funds)))
+    return items
+
+
+def sort_leaks(items):
+    order = {"높음": 0, "보통": 1, "낮음": 2}
+    items.sort(key=lambda x: (x["확인완료"], order[x["중요도"]], x["날짜"]))
+    return items
+
 
 PERSON_RE = re.compile(r"^[가-힣]{2,4}$")
 

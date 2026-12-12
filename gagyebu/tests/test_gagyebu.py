@@ -26,6 +26,7 @@ import auth  # noqa: E402
 import classify as C  # noqa: E402
 import config  # noqa: E402
 import make_test_data as M  # noqa: E402
+import match as MT  # noqa: E402
 import parsers as P  # noqa: E402
 import store as S  # noqa: E402
 
@@ -125,7 +126,8 @@ def test_stock_money_excluded_both_ways(env):
         assert s["수입"] in (3500000, 3501234), (k, s["수입"])
         for t in months[k]:
             if t["구분"] in C.GU_EXCLUDED:
-                assert A.spend_amount(t) == 0
+                # 빠지는 거래 — 카드 이용내역으로 설명 안 되는 카드대금 부분만 예외(일단 지출)
+                assert A.spend_amount(t) == t.get("_내역없음", 0)
 
 
 def test_own_transfer_and_card_payment(env):
@@ -177,6 +179,61 @@ def test_subscriptions(env):
     assert "NETFLIX.COM" in subs and subs["NETFLIX.COM"]["월평균"] == 17000
 
 
+# ───────────────────────── 카드대금·페이 맞추기 ─────────────────────────
+def test_card_payments_matched_to_card_usage(env):
+    st = load_all(env)
+    s = st.state()
+    by = {t["ID"]: t for t in s["txns"]}
+    m = next(x for x in s["matches"] if x["종류"] == "카드")
+    funds = sorted((by[i] for i in m["fund_ids"]), key=lambda t: t["일시"])
+    jan, feb, pre, mar, apr = funds
+    # 1월 결제는 카드 이용내역 파일 시작 전(12월) 사용분 → 내역 없음, 지출에 넣고 확인 목록
+    assert jan["_내역없음"] == 420000
+    assert A.summarize([t for t in s["txns"] if t["월"] == jan["월"]])[0]["카드내역없음"] == 420000
+    leak = [x for x in s["leaks"] if x["종류"] == "카드대금 내역 없음"]
+    assert len(leak) == 1 and "시작" in leak[0]["추정"] and leak[0]["확인방법"]
+    # 선결제(일부 입금)와 정기 결제는 카드 사용 건과 모두 맞춰짐
+    assert pre["_선결제"] and pre["_내역없음"] == 0 and pre["_맞춤"] == 500000
+    assert feb["_내역없음"] == mar["_내역없음"] == apr["_내역없음"] == 0
+    assert "이마트" in MT.describe_links(mar, by)
+    # 4월 사용분은 아직 결제 전
+    assert m["미결제"] > 0 and all(by[i]["_맞춤"] > 0 for i in m["fund_ids"][1:])
+    # 맞춘 카드대금은 지출에 안 들어감 (사용 건이 이미 지출) — 이중 계산 없음
+    assert A.spend_amount(feb) == 0 and A.spend_amount(jan) == 420000
+
+
+def test_pay_paste_and_match(env):
+    st = load_all(env)
+    before = A.summarize(st.state()["txns"])[0]["지출"]
+    rows, skipped = P.parse_paste(M.COUPANG_PASTE, 2026)
+    assert len(rows) == 5 and len(skipped) == 1 and "충전" in skipped[0]["이유"]
+    assert any(r["금액"] < 0 for r in rows), "취소는 음수"
+    r = st.add_many(rows, "쿠팡페이")
+    assert r["added"] == 5
+    assert st.add_many(rows, "쿠팡페이")["skipped"] == 5, "같은 내용 두 번 붙여넣어도 중복 없음"
+    s = S.Store().state()
+    m = next(x for x in s["matches"] if x["이름"] == "쿠팡페이")
+    assert m["맞춤"] == 110300 and m["내역없음"] == 89700 and m["사용건수"] == 5
+    uses = [t for t in s["txns"] if t["출처"] == "쿠팡페이"]
+    assert all(t["계정"] == "온라인쇼핑" for t in uses if t["출금"] > 0)
+    after = A.summarize(s["txns"])[0]["지출"]
+    # 전체 지출은 그대로(충전 20만원 = 실제 사용 110,300 + 아직 내역 없는 89,700) — 이중 계산 없음
+    assert before == after
+    feb = next(t for t in s["txns"] if t["출처"] == "카카오뱅크" and t["내용"] == "쿠팡페이" and t["일시"].month == 2)
+    assert A.spend_amount(feb) == 0, "다 쓴 충전은 지출에서 빠지고 사용 건이 지출"
+    nav = next(x for x in s["leaks"] if x["종류"] == "페이 사용내역 없음" and "네이버페이" in x["제목"])
+    assert "네이버" in nav["확인방법"]
+
+
+def test_pay_history_file(env):
+    st = load_all(env)
+    csv_text = "거래일시,내용,출금액,입금액\n2026-03-07 10:00,쿠팡 세제,15000,0\n2026-03-07 11:00,쿠페이 머니 충전,0,100000\n"
+    r = st.import_file("쿠팡페이내역.csv", csv_text.encode("utf-8-sig"), None, "쿠팡페이")
+    assert r["new"] == 1
+    t = find(S.Store(), "쿠팡 세제")[0]
+    assert t["출처"] == "쿠팡페이" and t["거래구분"] == "페이사용"
+
+
 # ───────────────────────── 엑셀 저장소 ─────────────────────────
 def test_excel_layout(env):
     load_all(env)
@@ -184,7 +241,9 @@ def test_excel_layout(env):
     wb = openpyxl.load_workbook(p)
     names = wb.sheetnames
     assert names[0] == "연간요약" and names[-1] == "계정사전"
-    assert "03월" in names and "거래원장" in names and "확인필요" in names
+    assert "03월" in names and "거래원장" in names and "확인필요" in names and "카드·페이" in names
+    cp = [c.value for row in wb["카드·페이"].iter_rows() for c in row if c.value]
+    assert any("현대카드" in str(v) for v in cp) and any("이마트" in str(v) for v in cp)
     ws = wb["03월"]
     vals = [c.value for row in ws.iter_rows(max_row=12) for c in row if c.value]
     assert any("① 입금" in str(v) for v in vals), "입금이 맨 위"
@@ -435,6 +494,15 @@ def test_http_security(server, monkeypatch):
         code, body, _ = req(base + path, headers=cookie)
         assert code == 200, path
         assert "totp" not in body.decode() and '"hash"' not in body.decode(), path
+    code, body, _ = req(base + "/api/matches", headers=cookie)
+    assert code == 200 and "wallets" in json.loads(body)
+    code, body, _ = req(base + "/api/paste_parse", {"text": M.COUPANG_PASTE}, cookie)
+    rows = json.loads(body)["rows"]
+    assert len(rows) == 5
+    code, body, _ = req(base + "/api/pay_add", {"source": "쿠팡페이", "rows": rows}, cookie)
+    assert json.loads(body)["added"] == 5
+    code, body, _ = req(base + "/api/pay_add", {"source": "", "rows": rows}, cookie)
+    assert "골라" in json.loads(body)["error"]
     ov = json.loads(req(base + "/api/overview", headers=cookie)[1])
     code, body, _ = req(base + "/api/month?key=" + ov["month"], headers=cookie)
     assert json.loads(body)["rows"]

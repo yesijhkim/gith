@@ -24,6 +24,7 @@ import analysis as A  # noqa: E402
 import auth  # noqa: E402
 import classify as C  # noqa: E402
 import config  # noqa: E402
+import match as MT  # noqa: E402
 import parsers as P  # noqa: E402
 import store as S  # noqa: E402
 
@@ -53,7 +54,30 @@ def row_json(t):
                 구분=t["구분"], 계정=t["계정"], 대분류=t.get("대분류", ""), 고정변동=t.get("고정변동", ""), 근거=t["근거"],
                 추정=t.get("추정", ""), 확인상태=t.get("확인상태", ""), 내메모=t.get("내메모", ""),
                 지정=bool(t.get("지정구분")), 원본파일=t.get("원본파일", ""), 지출=A.spend_amount(t),
-                카드=C.is_card_txn(t))
+                카드=C.is_card_txn(t), 직접=t["ID"].startswith("M"),
+                맞춤=t.get("_맞춤"), 내역없음=t.get("_내역없음"), 미결제=t.get("_미결제"), 묶음=t.get("_묶음", ""))
+
+
+PAY_NAMES = ["쿠팡페이", "네이버페이", "카카오페이", "토스페이", "스마일페이", "온누리상품권"]
+
+
+def matches_json():
+    st = STORE.state()
+    by_id = {t["ID"]: t for t in st["txns"]}
+    out = []
+    for m in st.get("matches", []):
+        funds = []
+        for i in m["fund_ids"]:
+            t = by_id.get(i)
+            if t:
+                funds.append(dict(row_json(t), 맞춘내역=MT.describe_links(t, by_id, 12),
+                                  links=[[uid, amt] for uid, amt in t.get("_맞춘내역", [])]))
+        open_use = sorted((t for t in st["txns"] if t.get("_묶음") == m["키"] and t.get("_미결제")), key=lambda t: t["일시"])
+        how = A.HOW["카드대금"] if m["종류"] == "카드" else A.pay_how(m["이름"])
+        out.append(dict({k: v for k, v in m.items() if k != "fund_ids"}, funds=funds,
+                        open_use=[row_json(t) for t in open_use], how=how))
+    wallets = PAY_NAMES + [m["이름"] for m in st.get("matches", []) if m["종류"] == "페이" and m["이름"] not in PAY_NAMES]
+    return dict(groups=out, wallets=wallets, pay_how={w: A.pay_how(w) for w in wallets})
 
 
 def overview(month=None, year=None):
@@ -214,6 +238,8 @@ class Handler(BaseHTTPRequestHandler):
                     if len(res) >= 500:
                         break
                 return self._json(dict(rows=res))
+            if path == "/api/matches":
+                return self._json(matches_json())
             if path == "/api/leaks":
                 return self._json(dict(items=leaks_json()))
             if path == "/api/subs":
@@ -223,7 +249,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(dict(entries=[{k: v for k, v in e.items() if not k.startswith("_")} | {"사용": e.get("_사용", 0)}
                                                 for e in st["dictionary"]], gus=C.GU_ALL, accounts=accounts_list()))
             if path == "/api/meta":
-                return self._json(dict(gus=C.GU_ALL, accounts=accounts_list(), sources=P.SOURCES, status=status_json()))
+                return self._json(dict(gus=C.GU_ALL, accounts=accounts_list(), sources=P.SOURCES, status=status_json(), wallets=PAY_NAMES))
             if path == "/api/files":
                 return self._json(dict(files=sorted(STORE.state()["files"], key=lambda f: f.get("가져온시각", ""), reverse=True)))
             if path == "/api/settings":
@@ -325,8 +351,26 @@ class Handler(BaseHTTPRequestHandler):
                 if gu and gu not in C.GU_ALL:
                     return self._json({"error": "구분이 올바르지 않습니다"})
                 r = STORE.add_manual(dt, d["desc"], amt, "입금" if d.get("direction") == "입금" else "출금", gu,
-                                     (d.get("계정") or "").strip(), (d.get("memo") or "").strip())
+                                     (d.get("계정") or "").strip(), (d.get("memo") or "").strip(), (d.get("source") or "").strip())
                 return self._json(dict(ok=True, **r))
+            if path == "/api/paste_parse":
+                rows, skipped = P.parse_paste(d.get("text") or "", int(d.get("year") or 0) or None)
+                return self._json(dict(rows=[dict(date=r["일시"].strftime("%Y-%m-%d"), desc=r["내용"], amount=r["금액"]) for r in rows],
+                                       skipped=skipped))
+            if path == "/api/pay_add":
+                src = (d.get("source") or "").strip()
+                if not src or src.endswith("카드") or src in ("수기", "현금"):
+                    return self._json({"error": "어느 페이의 사용내역인지 골라 주세요"})
+                rows = []
+                for r in d.get("rows") or []:
+                    dt = P.parse_dt(r.get("date"))
+                    amt = P.num(r.get("amount"))
+                    desc = (r.get("desc") or "").strip()
+                    if dt and amt and desc:
+                        rows.append(dict(일시=dt, 내용=desc, 금액=amt, 계정=(r.get("계정") or "").strip()))
+                if not rows:
+                    return self._json({"error": "넣을 내역이 없습니다 (날짜·내용·금액 확인)"})
+                return self._json(dict(ok=True, **STORE.add_many(rows, src)))
             if path == "/api/delete":
                 ids = [i for i in d.get("ids") or [] if str(i).startswith("M")]  # 은행 자료는 지우지 않음(다시 들어옴)
                 if not ids:
