@@ -155,7 +155,7 @@ def is_setup():
 
 def setup_begin():
     sec = new_secret()
-    _pending_secret["s"] = (sec, time.time() + 900)
+    _pending_secret["s"] = (sec, time.time() + 3600)
     return dict(secret=sec, uri=otp_uri(sec), qr=qr_svg(otp_uri(sec)))
 
 
@@ -169,13 +169,26 @@ def setup_finish(password, password2, code):
     sec, exp = _pending_secret.get("s", (None, 0))
     if not sec or exp < time.time():
         raise ValueError("OTP 등록 시간이 지났습니다. 화면을 새로 고쳐 다시 등록해 주세요.")
-    if not verify_totp(sec, code):
-        raise ValueError("OTP 6자리가 맞지 않습니다. 휴대폰 OTP 앱의 지금 숫자를 넣어 주세요(휴대폰 시간이 자동인지 확인).")
+    if not verify_totp(sec, code, window=2):
+        raise ValueError("OTP 6자리가 맞지 않습니다. 휴대폰 OTP 앱에 지금 보이는 숫자를 넣고 바로 [설정 마치기]를 누르세요. "
+                         "(숫자는 30초마다 바뀝니다. 화면을 새로 고쳤다면 QR이 바뀌었으니 앱에서 다시 찍어야 합니다)")
     salt = secrets.token_hex(16)
     s = config.load()
     s["auth"] = dict(salt=salt, hash=_hash(password, salt), totp=sec, created=time.strftime("%Y-%m-%d %H:%M"))
     config.save(s)
     _pending_secret.pop("s", None)
+
+
+def start_session(code=""):
+    """방금 비밀번호와 OTP를 확인한 경우(처음 설정 직후) 바로 로그인 상태로"""
+    now = time.time()
+    with _lock:
+        digits = "".join(ch for ch in str(code or "") if ch.isdigit())
+        if digits:
+            _used_codes[digits] = now + 90
+        tok = secrets.token_urlsafe(32)
+        _sessions[tok] = now + float(config.load().get("session_hours") or 12) * 3600
+        return tok
 
 
 def change_password(old, new, new2, code):

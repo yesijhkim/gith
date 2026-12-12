@@ -13,10 +13,9 @@
 <ol class="steps small">
 <li>휴대폰에 <b>Google OTP</b>(Google Authenticator) 또는 <b>Microsoft Authenticator</b> 앱을 엽니다(없으면 설치).</li>
 <li>앱에서 <b>＋ → QR 코드 스캔</b>으로 아래 그림을 찍습니다. (스캔이 안 되면 '설정 키 입력'에 아래 글자를 넣습니다)</li>
-<li>앱에 나온 <b>6자리 숫자</b>를 아래 칸에 넣습니다.</li></ol>
+<li>앱에 <b>개인가계부</b>가 생기면 됩니다. 6자리 숫자는 <b>맨 아래 5번 칸</b>에, 버튼 누르기 바로 전에 넣습니다.</li></ol>
 <div id="qr" class="qr"></div>
 <div class="small muted" style="margin-top:6px">설정 키: <span class="code" id="sec"></span></div>
-<input id="code" inputmode="numeric" maxlength="7" placeholder="OTP 6자리" required style="margin-top:8px">
 
 <div class="sec-title">3. 저장 폴더 (일계표가 저장되는 폴더)</div>
 <p class="small muted" style="margin:0">고른 폴더 안에 <b>개인 월간표</b> 폴더를 만들고 거기에 연도별 엑셀을 저장합니다. 나중에 [설정]에서 바꿀 수 있습니다.</p>
@@ -26,5 +25,10 @@
 <label class="f">본인 이름 (내 계좌끼리 이체·주식 계좌 이체를 알아보는 데 씀)</label><input id="owner">
 <label class="f">급여 입금에 찍히는 이름 (쉼표로 여러 개, 예: 회사 이름)</label><input id="salary">
 
-<button class="btn primary" id="go">설정 마치기</button><div class="err" id="e"></div>
+<div class="sec-title">5. 휴대폰 OTP 숫자 넣고 마치기</div>
+<p class="small muted" style="margin:0">OTP 앱의 <b>개인가계부</b> 숫자(30초마다 바뀜)를 넣고 바로 누르세요.</p>
+<input id="code" inputmode="numeric" maxlength="7" placeholder="OTP 6자리" required style="margin-top:6px">
+<div class="err" id="e" role="alert" style="margin:8px 0"></div>
+<button class="btn primary" id="go" style="width:100%">설정 마치기</button>
+<div class="small muted" id="busy" style="margin-top:6px"></div>
 </form></div><script src="/static/setup.js"></script></body></html>

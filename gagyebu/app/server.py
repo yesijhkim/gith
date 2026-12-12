@@ -308,11 +308,21 @@ class Handler(BaseHTTPRequestHandler):
                 if not auth.is_local(self.ip):
                     return self._json({"error": "처음 설정은 이 PC에서만 할 수 있습니다"}, 403)
                 d = json.loads(body or b"{}")
-                auth.setup_finish(d.get("password"), d.get("password2"), d.get("code"))
-                tok = auth.login(d.get("password"), d.get("code2") or d.get("code"), self.ip) if d.get("code2") else None
-                if d.get("folder") or d.get("owner") or d.get("salary"):
-                    self._save_settings(d)
-                return self._json({"ok": True, "logged_in": bool(tok)}, headers={"Set-Cookie": auth.cookie(tok)} if tok else None)
+                # 폴더부터 확인 (문제가 있으면 비밀번호·OTP도 저장하지 않음 → 고쳐서 다시 누르면 됨)
+                folder = (d.get("folder") or "").strip().strip('"')
+                out = ""
+                if folder:
+                    out = check_folder(folder, config.load().get("output_folder_name") or "개인 월간표")
+                    d["folder"] = folder
+                try:
+                    auth.setup_finish(d.get("password"), d.get("password2"), d.get("code"))
+                except Exception as e:
+                    log.info("처음 설정 실패: %s", e)
+                    raise
+                self._save_settings({k: d[k] for k in ("folder", "owner", "salary") if k in d})
+                tok = auth.start_session(d.get("code"))
+                log.info("처음 설정 완료 (저장 위치: %s)", out or "아직 없음")
+                return self._json({"ok": True, "logged_in": True, "output": out}, headers={"Set-Cookie": auth.cookie(tok)})
             if path == "/api/login":
                 d = json.loads(body or b"{}")
                 tok = auth.login(d.get("password"), d.get("code"), self.ip)
@@ -424,8 +434,8 @@ class Handler(BaseHTTPRequestHandler):
         lst = lambda v: [x.strip() for x in (v if isinstance(v, list) else str(v or "").replace("\n", ",").split(",")) if x.strip()]
         if "folder" in d:
             f = (d.get("folder") or "").strip().strip('"')
-            if f and not os.path.isdir(f):
-                raise ValueError(f"폴더를 찾을 수 없습니다: {f}")
+            if f:
+                check_folder(f, s.get("output_folder_name") or "개인 월간표")
             s["ledger_root"] = f
         if "owner" in d:
             s["owner_name"] = (d.get("owner") or "").strip()
@@ -489,6 +499,22 @@ def already_running(port):
             return True
     except OSError:
         return False
+
+
+def check_folder(folder, sub):
+    """고른 폴더가 있는지, 그 안에 '개인 월간표' 폴더를 만들고 쓸 수 있는지 확인. 만든 폴더 경로를 돌려줌"""
+    if not os.path.isdir(folder):
+        raise ValueError(f"폴더를 찾을 수 없습니다: {folder}  (네트워크 드라이브라면 탐색기에서 먼저 열어 연결해 주세요)")
+    out = os.path.join(folder, sub)
+    try:
+        os.makedirs(out, exist_ok=True)
+        probe = os.path.join(out, ".쓰기확인.tmp")
+        with open(probe, "w", encoding="utf-8") as f:
+            f.write("ok")
+        os.remove(probe)
+    except OSError as e:
+        raise ValueError(f"이 폴더에 저장할 수 없습니다 (권한 확인): {out}  [{e.strerror or e}]")
+    return out
 
 
 def pick_folder():

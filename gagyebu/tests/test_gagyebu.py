@@ -534,3 +534,30 @@ def _remember_files(request):
         e = request.getfixturevalue("env")
         _FILES_DIR["d"] = str(e["files"])
     yield
+
+
+def test_http_first_setup(server, env, monkeypatch):
+    """처음 설정 화면: 폴더가 틀리면 아무것도 저장하지 않고, 맞으면 '개인 월간표' 폴더를 만들고 바로 로그인 상태"""
+    SV, base = server
+    monkeypatch.setattr(auth, "is_local", lambda ip: True)
+    h = {"X-App": "1"}
+    sec = json.loads(req(base + "/api/setup/begin", {}, h)[1])["secret"]
+    good = {"password": "Test-pass-123", "password2": "Test-pass-123", "code": auth.totp(sec),
+            "folder": str(env["tmp"] / "새폴더"), "owner": "홍길동", "salary": "가나상사"}
+    (env["tmp"] / "새폴더").mkdir()
+    bad = dict(good, folder=str(env["tmp"] / "없는폴더"))
+    code, body, _ = req(base + "/api/setup/finish", bad, h)
+    assert code == 400 and "폴더를 찾을 수 없습니다" in json.loads(body)["error"]
+    assert not auth.is_setup(), "폴더가 틀리면 비밀번호·OTP도 저장하지 않음"
+    code, body, _ = req(base + "/api/setup/finish", dict(good, code="000000"), h)
+    assert "OTP" in json.loads(body)["error"] and not auth.is_setup()
+    # 60초 전 숫자도 처음 설정에서는 받아 줌 (다른 칸을 채우는 동안 바뀐 경우)
+    code, body, hd = req(base + "/api/setup/finish", dict(good, code=auth.totp(sec, time.time() - 55)), h)
+    j = json.loads(body)
+    assert code == 200 and j["ok"] and j["logged_in"] and j["output"].endswith("개인 월간표")
+    assert os.path.isdir(j["output"]) and not os.listdir(j["output"])
+    assert auth.is_setup() and config.load()["owner_name"] == "홍길동"
+    ck = {"Cookie": hd["Set-Cookie"].split(";")[0]}
+    assert req(base + "/api/overview", headers=ck)[0] == 200, "설정 직후 바로 들어가짐"
+    code, body, _ = req(base + "/api/setup/finish", good, h)
+    assert "이미 설정" in json.loads(body)["error"]
