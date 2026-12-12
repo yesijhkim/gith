@@ -24,6 +24,7 @@ DEFAULTS = {
     "allowed_ips": ["127.0.0.1", "auto"],   # auto = 이 PC와 같은 망의 100~199번 주소
     "monthly_budget": 0,
     "session_hours": 12,
+    "login_enabled": False,           # 시험 기간: 로그인(비밀번호+OTP) 끔 — 시험이 끝나면 [설정]에서 켬 (접속 주소 제한은 항상 켜짐)
     "auth": {},
 }
 

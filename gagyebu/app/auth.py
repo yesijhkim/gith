@@ -12,6 +12,8 @@ import base64
 import hashlib
 import hmac
 import ipaddress
+import json
+import os
 import secrets
 import socket
 import struct
@@ -21,7 +23,8 @@ import time
 import config
 
 COOKIE = "gagyebu_s"
-_sessions = {}          # token -> 만료시각
+_sessions = {}          # sha256(token) -> 만료시각  (data/sessions.json 에도 보관 → 다시 설치·재부팅해도 로그인 유지)
+_sessions_loaded = [None]   # 어느 data 폴더에서 읽었는지
 _fails = {}             # ip -> [횟수, 처음 틀린 시각]
 _global = [0, 0.0]
 _used_codes = {}        # 같은 OTP 재사용 방지: code -> 만료
@@ -187,7 +190,7 @@ def start_session(code=""):
         if digits:
             _used_codes[digits] = now + 90
         tok = secrets.token_urlsafe(32)
-        _sessions[tok] = now + float(config.load().get("session_hours") or 12) * 3600
+        _put_session(tok, now + float(config.load().get("session_hours") or 12) * 3600)
         return tok
 
 
@@ -245,16 +248,64 @@ def login(password, code, ip):
                 _used_codes.pop(c, None)
         tok = secrets.token_urlsafe(32)
         hours = float(config.load().get("session_hours") or 12)
-        _sessions[tok] = now + hours * 3600
+        _put_session(tok, now + hours * 3600)
         return tok
 
 
 def logout(tok):
-    _sessions.pop(tok, None)
+    _ensure_sessions()
+    _sessions.pop(_skey(tok), None)
+    _save_sessions()
 
 
 def logout_all():
+    _ensure_sessions()
     _sessions.clear()
+    _save_sessions()
+
+
+def _skey(tok):
+    return hashlib.sha256(str(tok or "").encode()).hexdigest()
+
+
+def _spath():
+    return os.path.join(config.data_dir(), "sessions.json")
+
+
+def _ensure_sessions():
+    """처음 한 번 파일에서 읽기 (토큰 자체가 아니라 해시만 저장)"""
+    if _sessions_loaded[0] == config.data_dir():
+        return
+    _sessions.clear()
+    try:
+        with open(_spath(), encoding="utf-8") as f:
+            now = time.time()
+            _sessions.update({k: v for k, v in json.load(f).items() if v > now})
+    except (OSError, ValueError):
+        pass
+    _sessions_loaded[0] = config.data_dir()
+
+
+def _save_sessions():
+    try:
+        now = time.time()
+        tmp = _spath() + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({k: v for k, v in _sessions.items() if v > now}, f)
+        os.replace(tmp, _spath())
+    except OSError:
+        pass
+
+
+def _put_session(tok, exp):
+    _ensure_sessions()
+    _sessions[_skey(tok)] = exp
+    _save_sessions()
+
+
+def login_enabled():
+    """로그인(비밀번호+OTP)을 쓰는지. 시험 기간에는 꺼 둠 → 설정 화면에서 켬"""
+    return bool(config.load().get("login_enabled"))
 
 
 def session_token(cookie_header):
@@ -267,10 +318,14 @@ def session_token(cookie_header):
 
 def check(cookie_header):
     tok = session_token(cookie_header)
-    exp = _sessions.get(tok) if tok else None
+    if not tok:
+        return None
+    _ensure_sessions()
+    exp = _sessions.get(_skey(tok))
     if not exp or exp < time.time():
-        if tok:
-            _sessions.pop(tok, None)
+        if exp:
+            _sessions.pop(_skey(tok), None)
+            _save_sessions()
         return None
     return tok
 

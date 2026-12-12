@@ -40,7 +40,7 @@ def env(tmp_path, monkeypatch):
     ledger.mkdir()
     monkeypatch.setenv("GAGYEBU_DATA", str(data))
     s = config.load()
-    s.update(owner_name=M.OWNER, salary_keywords=[M.COMPANY], ledger_root=str(ledger))
+    s.update(owner_name=M.OWNER, salary_keywords=[M.COMPANY], ledger_root=str(ledger), login_enabled=True)
     config.save(s)
     files = tmp_path / "files"
     M.write_all(str(files))
@@ -48,6 +48,7 @@ def env(tmp_path, monkeypatch):
     auth._global[0] = 0
     auth._used_codes.clear()
     auth._sessions.clear()
+    auth._sessions_loaded[0] = None
     return dict(tmp=tmp_path, data=data, ledger=ledger, files=files, out=ledger / "개인 월간표")
 
 
@@ -640,3 +641,42 @@ def test_probe_folder_and_bank_name(env):
     files = [dict(출처="기타", 파일="우리은행내역.html")]
     S.fix_sources(raw, files)
     assert raw[0]["출처"] == "우리은행" and raw[1]["출처"] == "기타" and files[0]["출처"] == "우리은행"
+
+
+def test_login_off_for_testing(server, env, monkeypatch):
+    """시험 기간: 로그인 끄면 처음 설정·로그인 없이 바로 들어감 (접속 주소 제한은 그대로)"""
+    SV, base = server
+    config.update(login_enabled=False)
+    assert req(base + "/")[0] == 200 and "개인 가계부" in req(base + "/")[1].decode()
+    assert req(base + "/api/overview")[0] == 200
+    st = json.loads(req(base + "/api/settings")[1])
+    assert st["login_enabled"] is False and "auth" not in st
+    # 다른 기기에서 로그인 켜기·끄기 불가
+    monkeypatch.setattr(auth, "is_local", lambda ip: False)
+    code, body, _ = req(base + "/api/settings", {"login_enabled": True}, {"X-App": "1"})
+    assert "PC에서만" in json.loads(body)["error"] and not auth.login_enabled()
+    # 접속 주소 제한은 로그인을 꺼도 그대로
+    monkeypatch.setattr(auth, "ip_allowed", lambda ip, s=None: False)
+    assert req(base + "/api/overview")[0] == 403
+    monkeypatch.undo()
+    # 이 PC에서 켜면 → 설정 전이면 처음 설정 화면
+    code, body, _ = req(base + "/api/settings", {"login_enabled": True}, {"X-App": "1"})
+    j = json.loads(body)
+    assert j["login"] and not j["setup"] and auth.login_enabled()
+    assert "처음 설정" in req(base + "/")[1].decode()
+    assert req(base + "/api/overview")[0] == 401
+
+
+def test_login_survives_restart(env):
+    """로그인 상태를 data/sessions.json 에 (해시로) 보관 → 다시 설치·재부팅해도 유지"""
+    sec = setup_auth()
+    tok = auth.login("Test-pass-123", auth.totp(sec), "127.0.0.1")
+    raw = (env["data"] / "sessions.json").read_text()
+    assert tok not in raw, "토큰 자체는 저장하지 않음"
+    auth._sessions.clear()
+    auth._sessions_loaded[0] = None   # 프로그램을 다시 켠 것과 같음
+    assert auth.check(auth.cookie(tok).split(";")[0]) == tok
+    auth.logout(tok)
+    auth._sessions.clear()
+    auth._sessions_loaded[0] = None
+    assert auth.check(auth.cookie(tok).split(";")[0]) is None

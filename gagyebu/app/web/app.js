@@ -36,7 +36,8 @@ function showStoreError(j) {
 }
 function statusLine(s) {
   if (!s) return;
-  $("status").textContent = s.pending ? "⚠ 저장 대기" : (s.last_saved ? "저장됨 " + s.last_saved.slice(11, 16) : "");
+  $("status").textContent = (s.login === false ? "🔓 로그인 꺼짐(시험) · " : "") +
+    (s.pending ? "⚠ 저장 대기" : (s.last_saved ? "저장됨 " + s.last_saved.slice(11, 16) : ""));
   const b = $("globalBanner");
   if (s.pending) {
     b.innerHTML = `<div class="banner"><span class="icon-warn"></span><span>${esc(s.pending)}</span> <button class="btn sm" id="flushBtn">지금 다시 저장</button></div>`;
@@ -459,6 +460,15 @@ async function loadSettings() {
   $("sIps").value = (s.allowed_ips || []).join("\n");
   const urls = (s.urls || []).map((u) => `<b>${esc(u)}</b>`).join(" 또는 ") || "(이 PC 주소를 찾지 못했습니다)";
   $("sIpInfo").innerHTML = `휴대폰·다른 PC에서 접속할 주소: ${urls}<br>이 PC에서: ${esc(s.local_url || "")}<br>지금 허용: ${(s.ip_rules || []).map(esc).join(" · ") || "이 PC만"}<br>지금 이 기기 주소: <b>${esc(s.your_ip)}</b>`;
+  const on = !!s.login_enabled;
+  $("loginInfo").innerHTML = on
+    ? "지금: <b>로그인 켜짐</b> — 비밀번호와 OTP를 넣어야 들어옵니다. 한 번 로그인하면 " + (s.session_hours || 12) + "시간 동안 유지됩니다(다시 설치·재부팅해도)."
+    : "지금: <b class='neg'>로그인 꺼짐 (시험 기간)</b> — 허용된 주소(위 접속 허용 주소)의 기기는 비밀번호 없이 들어옵니다. 시험이 끝나면 켜 주세요.";
+  $("loginToggle").textContent = on ? "로그인 끄기" : (s.login_setup ? "로그인 켜기" : "로그인 켜기 (비밀번호·OTP 처음 설정)");
+  $("loginToggle").classList.toggle("hidden", !s.is_local);
+  $("pwCard").classList.toggle("hidden", !on);
+  $("logout").classList.toggle("hidden", !on);
+  ST.loginInfo = { on, setup: !!s.login_setup };
   $("verInfo").textContent = `버전 ${s.version} · 설정·로그는 프로그램 폴더의 data 폴더에 있습니다`;
   ["openExcel", "openFolder", "sPick"].forEach((id) => $(id).classList.toggle("hidden", !s.is_local));
   const b = await api("/api/backups");
@@ -480,6 +490,17 @@ $("sPick").onclick = async () => { const r = await api("/api/pick_folder", {}); 
 $("pGo").onclick = async () => { const r = await api("/api/password", { old: $("pOld").value, new: $("pNew").value, new2: $("pNew2").value, code: $("pCode").value }); $("pMsg").textContent = r.ok ? "바꿨습니다. 다시 로그인하세요." : r.error; if (r.ok) setTimeout(() => location.href = "/login", 1200); };
 $("openExcel").onclick = async () => { const r = await api("/api/open", { what: "excel", year: (ST.month || "").slice(0, 4) }); if (r.error) toast(r.error); };
 $("openFolder").onclick = async () => { const r = await api("/api/open", { what: "folder" }); if (r.error) toast(r.error); };
+$("loginToggle").onclick = async () => {
+  const on = ST.loginInfo && ST.loginInfo.on;
+  const msg = on ? "로그인을 끌까요? 허용된 주소의 기기는 비밀번호 없이 들어오게 됩니다."
+    : (ST.loginInfo.setup ? "로그인을 켤까요? 다음부터 비밀번호와 OTP로 들어옵니다."
+      : "로그인을 켜면 비밀번호와 휴대폰 OTP를 정하는 처음 설정 화면으로 갑니다. 켤까요?");
+  if (!confirm(msg)) return;
+  const r = await api("/api/settings", { login_enabled: !on });
+  if (r.error) return toast(r.error);
+  if (r.login) { location.href = "/"; return; }
+  toast("로그인을 껐습니다"); loadSettings();
+};
 $("saveTest").onclick = async () => {
   $("saveTest").disabled = true; $("saveTestOut").textContent = "시험하는 중… (최대 20초)";
   const r = await api("/api/save_test", {});

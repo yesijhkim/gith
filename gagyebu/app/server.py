@@ -125,7 +125,7 @@ def status_json():
     except Exception:
         out = ""
     return dict(pending=STORE.pending_reason, last_saved=STORE.last_saved, output_dir=out, version=config.version(),
-                folder_set=bool(out))
+                folder_set=bool(out), login=auth.login_enabled())
 
 
 def leaks_json():
@@ -206,14 +206,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._file("icon.svg")
             if path.startswith("/static/"):
                 return self._file(path[len("/static/"):])
-            if not auth.is_setup():
+            if not auth.login_enabled():
+                if path in ("/", "/login"):
+                    return self._file("index.html") if path == "/" else self._send(302, "", headers={"Location": "/"})
+            elif not auth.is_setup():
                 if path == "/":
                     return self._file("setup.html") if auth.is_local(self.ip) else self._send(
                         403, NOT_SETUP, "text/html; charset=utf-8")
                 return self._json({"error": "처음 설정이 필요합니다", "setup": True}, 401)
             if path == "/login":
                 return self._file("login.html")
-            if not auth.check(self.headers.get("Cookie")):
+            if auth.login_enabled() and not auth.check(self.headers.get("Cookie")):
                 if path == "/":
                     return self._send(302, "", headers={"Location": "/login"})
                 return self._json({"error": "로그인이 필요합니다", "login": True}, 401)
@@ -257,6 +260,7 @@ class Handler(BaseHTTPRequestHandler):
                 s["ip_rules"] = [d for d, _ in auth.expand_rules(s.get("allowed_ips"))]
                 s["your_ip"] = self.ip
                 s["is_local"] = auth.is_local(self.ip)
+                s["login_setup"] = auth.is_setup()
                 port = self.server.server_address[1]
                 s["urls"] = [f"http://{ip}:{port}/" for ip in auth.local_ipv4s()]
                 s["local_url"] = f"http://127.0.0.1:{port}/"
@@ -295,7 +299,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(n) if n else b""
         try:
             if path == "/api/pick_folder":
-                if not auth.is_local(self.ip) or (auth.is_setup() and not auth.check(self.headers.get("Cookie"))):
+                if not auth.is_local(self.ip) or (auth.login_enabled() and auth.is_setup()
+                                                  and not auth.check(self.headers.get("Cookie"))):
                     return self._json({"error": "폴더 고르기는 가계부가 설치된 PC에서만 됩니다"}, 403)
                 return self._json(pick_folder())
             if path == "/api/setup/begin":
@@ -328,7 +333,7 @@ class Handler(BaseHTTPRequestHandler):
                 tok = auth.login(d.get("password"), d.get("code"), self.ip)
                 log.info("로그인 성공: %s", self.ip)
                 return self._json({"ok": True}, headers={"Set-Cookie": auth.cookie(tok)})
-            tok = auth.check(self.headers.get("Cookie"))
+            tok = auth.check(self.headers.get("Cookie")) or ("" if auth.login_enabled() else "로그인 꺼짐")
             if not tok:
                 return self._json({"error": "로그인이 필요합니다", "login": True}, 401)
             if path == "/api/logout":
@@ -393,6 +398,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(dict(ok=True, **STORE.dict_save(d.get("entries") or [])))
             if path == "/api/settings":
                 self._save_settings(d)
+                if set(d) <= {"login_enabled"}:
+                    log.info("로그인 %s (%s)", "켬" if d.get("login_enabled") else "끔", self.ip)
+                    return self._json({"ok": True, "login": auth.login_enabled(), "setup": auth.is_setup()})
                 r = STORE.rebuild() if config.output_dir() else dict(saved=False, reason="저장 폴더를 정해 주세요")
                 return self._json(dict(ok=True, **r))
             if path == "/api/password":
@@ -474,6 +482,10 @@ class Handler(BaseHTTPRequestHandler):
             s["salary_min"] = max(0, P.num(d.get("salary_min")))
         if "budget" in d:
             s["monthly_budget"] = max(0, P.num(d.get("budget")))
+        if "login_enabled" in d:
+            if not auth.is_local(self.ip):
+                raise ValueError("로그인 켜기·끄기는 가계부가 설치된 PC에서만 할 수 있습니다")
+            s["login_enabled"] = bool(d.get("login_enabled"))
         if "ips" in d:
             ips = lst(d.get("ips"))
             if not auth.is_local(self.ip):
