@@ -1137,3 +1137,25 @@ def test_card_suspect_not_check_card_purchase_and_gone_after_decision(env):
     s = st.state()
     assert all(t["계정"] == "구독료" for t in s["txns"] if t["내용"] == "삼성전자(주)")
     assert not [x for x in s["leaks"] if "삼성전자" in x["제목"] and not x["확인완료"]]
+
+
+def test_card_nodetail_gone_after_user_decides(env):
+    """'카드대금 내역 없음' 항목: 사용자가 [계정 정하기]에서 '카드대금'으로 정하면(같은 이름 모두)
+    같은 이름의 카드대금 항목이 모두 '확인 필요' 목록에서 빠져야 함 (전체 보기에는 확인완료로 남음)"""
+    st = load_all(env)
+    s = st.state()
+    open_items = [x for x in s["leaks"] if x["종류"] == "카드대금 내역 없음" and not x["확인완료"]]
+    assert open_items, "시험 자료에 카드대금 내역 없음 항목이 있어야 함"
+    x = open_items[0]
+    t = next(t for t in s["txns"] if t["ID"] == x["ids"][0])
+    same = [y["ID"] for y in s["txns"] if y["내용"] == t["내용"] and y["구분"] == C.GU_CARDPAY]
+    st.set_account(x["ids"], C.GU_CARDPAY, t["계정"] or C.GU_CARDPAY, "all")
+    s = st.state()
+    left = [y for y in s["leaks"] if y["종류"] == "카드대금 내역 없음" and not y["확인완료"] and set(y["ids"]) & set(same)]
+    assert not left
+    # 지출 계산은 그대로: 내역 없는 부분은 여전히 지출로 들어감
+    t2 = next(y for y in s["txns"] if y["ID"] == x["ids"][0])
+    assert t2["_내역없음"] == x["금액"]
+    # [다시 확인 필요로] 누르면 다시 목록에 뜸
+    st.set_status(x["ids"], "다시확인")
+    assert any(y["ids"] == x["ids"] and not y["확인완료"] for y in st.state()["leaks"])

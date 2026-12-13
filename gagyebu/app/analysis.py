@@ -228,6 +228,13 @@ def pay_how(name):
     return "해당 페이 앱 → 결제내역/충전금(머니) 이용내역에서 확인하세요. " + PAY_HOW_COMMON
 
 
+def acknowledged(t):
+    """카드대금·페이 충전 줄을 사용자가 확인한 것: [정상 — 확인했음]을 눌렀거나,
+    [계정 정하기]에서 직접 정했음(같은 이름 모두 → 계정사전 '정확' 항목). 이런 줄은 다시 묻지 않음."""
+    st = t.get("확인상태") or ""
+    return st == "확인완료" or (st != "다시확인" and user_decided(t))
+
+
 def match_leaks(txns, matches):
     """카드대금·페이 충전 중 사용내역으로 설명되지 않는 돈"""
     by_id = {t["ID"]: t for t in txns}
@@ -252,7 +259,7 @@ def match_leaks(txns, matches):
                 items.append(dict(종류="카드대금 내역 없음", 중요도="높음",
                                   제목=f"{m['이름']} 결제 {t['출금']:,}원 중 {x:,}원", 추정=g, 확인방법=HOW["카드대금"], 금액=x,
                                   날짜=t["일시"].strftime("%Y-%m-%d"), 월=t["월"], ids=[t["ID"]],
-                                  확인완료=t.get("확인상태") == "확인완료"))
+                                  확인완료=acknowledged(t)))
         else:
             x = sum(t["_내역없음"] for t in funds)
             g = ("충전한 돈으로 무엇을 샀는지 아직 입력되지 않음" if not m["사용건수"] else
@@ -260,7 +267,7 @@ def match_leaks(txns, matches):
             items.append(dict(종류="페이 사용내역 없음", 중요도="보통",
                               제목=f"{m['이름']} 충전·결제 {len(funds)}건 중 {x:,}원", 추정=g, 확인방법=pay_how(m["이름"]), 금액=x,
                               날짜=min(t["일시"] for t in funds).strftime("%Y-%m-%d"), 월=funds[-1]["월"],
-                              ids=[t["ID"] for t in funds], 확인완료=all(t.get("확인상태") == "확인완료" for t in funds)))
+                              ids=[t["ID"] for t in funds], 확인완료=all(acknowledged(t) for t in funds)))
     return items
 
 

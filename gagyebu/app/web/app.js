@@ -199,7 +199,7 @@ function drawMonth() {
     `<tr class="sum"><td colspan="4">지출 합계</td><td class="num">${won(totalSp)}</td><td></td></tr></table></div></div>`;
   const spF = sp.filter(match);
   h += `<div class="card"><div class="sec-title" style="margin-top:0">③ 지출 상세 <span class="small muted">(주황 = 모르는 돈 · 노랑 = 이름으로 추정 · 줄을 누르면 계정 정하기)</span></div><div class="tbl-wrap"><table class="t"><tr><th>날짜</th><th>출처</th><th>계정</th><th>내용</th><th class="num">금액</th><th>근거</th></tr>` +
-    spF.map((t) => rowTr(t, [`<td>${t.일시.slice(5, 16)}</td>`, `<td>${esc(t.출처)}</td>`, `<td>${esc(acctOf(t))}</td>`, `<td>${esc(t.내용)}${t.내메모 ? `<div class="small muted">${esc(t.내메모)}</div>` : ""}</td>`, `<td class="num ${t.지출 < 0 ? "pos" : ""}">${won(t.지출)}</td>`, `<td class="small muted">${esc(fundNote(t) || t.근거 || (t.구분 === "확인필요" ? "맞는 규칙 없음 · 눌러서 정하기" : ""))}${t.확인상태 ? ' <span class="tag ok">확인</span>' : ""}</td>`],
+    spF.map((t) => rowTr(t, [`<td>${t.일시.slice(5, 16)}</td>`, `<td>${esc(t.출처)}</td>`, `<td>${esc(acctOf(t))}</td>`, `<td>${esc(t.내용)}${t.내메모 ? `<div class="small muted">${esc(t.내메모)}</div>` : ""}</td>`, `<td class="num ${t.지출 < 0 ? "pos" : ""}">${won(t.지출)}</td>`, `<td class="small muted">${esc(fundNote(t) || t.근거 || (t.구분 === "확인필요" ? "맞는 규칙 없음 · 눌러서 정하기" : ""))}${t.확인상태 === "확인완료" ? ' <span class="tag ok">확인</span>' : ""}</td>`],
       t.구분 === "확인필요" || (t.구분 === "카드대금" && t.내역없음) ? "chk" : t.추정 && t.추정 !== "환불" ? "guess" : "")).join("") +
     `<tr class="sum"><td colspan="4">${q || f ? "찾은 것 합계" : "지출 합계"}</td><td class="num">${won(sum(spF, (t) => t.지출))}</td><td></td></tr></table></div></div>`;
   if (keep.length) h += `<div class="card"><div class="sec-title" style="margin-top:0">④ 저축·대출상환·자산거래</div><table class="t">` + keep.map((t) => rowTr(t, [`<td>${t.일시.slice(5, 10)}</td>`, `<td>${esc(t.구분)}</td>`, `<td>${esc(t.계정)}</td>`, `<td>${esc(t.내용)}</td>`, `<td class="num">${won(t.출금 - t.입금)}</td>`])).join("") + "</table></div>";
@@ -365,7 +365,7 @@ function drawLeaks() {
         toast(`'${x.제목}' → ${g.계정} (같은 곳 모두, 다음부터 자동)`); saveMsg(r); ST.meta = null;
       }
       if (a === "okguess") { const t = x.rows[0]; const r = await api("/api/classify", { ids: [t.id], 구분: t.구분, 계정: t.계정, scope: "all" }); saveMsg(r); }
-      else { const r = await api("/api/status", { ids: x.ids, status: a === "ok" ? "확인완료" : "" }); saveMsg(r); }
+      else { const r = await api("/api/status", { ids: x.ids, status: a === "ok" ? "확인완료" : "다시확인" }); saveMsg(r); }
       await refreshAll();
     });
   });
