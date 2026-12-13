@@ -21,7 +21,12 @@ function toast(msg, ms = 3500) {
 function saveMsg(r) {
   if (!r) return;
   if (r.error) { toast(r.error, 6000); return; }
-  if (r.saved === false) toast("엑셀에 아직 저장하지 못했습니다: " + r.reason, 7000);
+  if (r.saved === false) {
+    // 같은 이유가 이미 위 알림줄에 떠 있으면 누를 때마다 또 띄우지 않음 (저장한 내용은 그대로 보관됨)
+    if (ST.lastSaveReason === r.reason) toast("저장했습니다 (엑셀은 위 알림처럼 대기 중 — 데이터는 보관됨)", 2500);
+    else toast("엑셀에 아직 저장하지 못했습니다: " + r.reason, 7000);
+    ST.lastSaveReason = r.reason;
+  } else if (r.saved) ST.lastSaveReason = "";
 }
 function showStoreError(j) {
   const b = $("globalBanner");
@@ -215,10 +220,18 @@ function openModal(tplId) {
   node.addEventListener("click", (e) => { if (e.target === node) node.remove(); });
   return node;
 }
-async function classifyDialog(ts, after) {
+async function classifyDialog(ts, after, sugg) {
   if (!ts.length) return;
   const m = await meta(); const t = ts[0];
   const node = openModal("tplClassify");
+  if (sugg && sugg.length) {
+    node.querySelector("#cSug").innerHTML = `<label class="f">이것 아닌가요? (누르면 아래 칸에 채워짐)</label><div class="sug">` +
+      sugg.map((g, k) => `<button class="chip" data-k="${k}">${esc(g.계정)}<small>${esc(g.이유)}</small></button>`).join("") + "</div>";
+    node.querySelectorAll("#cSug .chip").forEach((c) => c.onclick = () => {
+      const g = sugg[+c.dataset.k]; node.querySelector("#cGu").value = g.구분; node.querySelector("#cAcct").value = g.계정;
+      node.querySelectorAll("#cSug .chip").forEach((o) => o.classList.toggle("on", o === c));
+    });
+  }
   node.querySelector("#cInfo").innerHTML = ts.map((x) => `<div><b>${esc(x.내용)}</b> · ${x.일시} · ${esc(x.출처)} · ${x.출금 ? "나간 돈 " + won(x.출금) : "들어온 돈 " + won(x.입금)}<br><span class="muted">지금: ${esc(x.구분)} / ${esc(x.계정)} — ${esc(x.근거)}</span></div>`).join("");
   const gu = node.querySelector("#cGu");
   gu.innerHTML = m.gus.filter((g) => g !== "확인필요").map((g) => `<option>${g}</option>`).join("");
@@ -278,6 +291,14 @@ async function loadLeaks() {
   ks.innerHTML = `<option value="">모든 종류</option>` + kinds.map((k) => `<option ${k === cur ? "selected" : ""}>${esc(k)}</option>`).join("");
   drawLeaks();
 }
+function sugHtml(x) {
+  const sg = x.추천 || [];
+  const w = x.웹 ? `<div class="small muted">🌐 웹: <b>${esc(x.웹.장소)}</b> · ${esc(x.웹.분류)}${x.웹.주소 ? " · " + esc(x.웹.주소) : ""}</div>` : "";
+  const lk = x.링크 ? ` <a class="btn sm" href="${esc(x.링크.네이버)}" target="_blank" rel="noopener">네이버에서 찾기</a><a class="btn sm" href="${esc(x.링크.카카오맵)}" target="_blank" rel="noopener">카카오맵</a>` : "";
+  if (!sg.length && !lk) return w;
+  return `<div class="sug">${sg.length ? `<span class="sug-q">이것 아닌가요?</span>` : ""}${sg.map((g, k) =>
+    `<button class="chip" data-act="sug" data-k="${k}" title="${esc(g.이유)}">${esc(g.계정)}${g.구분 !== "지출" ? ` <span class="muted">(${esc(g.구분)})</span>` : ""}<small>${esc(g.이유)}</small></button>`).join("")}${lk}</div>${w}`;
+}
 function drawLeaks() {
   const kind = $("leakKind").value;
   const list = ST.leaks.filter((x) => (ST.leakFilter === "all" || !x.확인완료) && (!kind || x.종류 === kind));
@@ -286,8 +307,8 @@ function drawLeaks() {
     <div class="head"><span class="tag ${x.중요도 === "높음" ? "hi" : x.중요도 === "보통" ? "mid" : "lo"}">${x.중요도}</span><span class="tag">${esc(x.종류)}</span>
     <span class="title">${esc(x.제목)}</span><span class="muted small">${x.날짜}${x.rows.length > 1 ? ` 외 ${x.rows.length - 1}건` : ""} · ${esc(x.rows[0]?.출처 || "")}</span>
     ${x.확인완료 ? '<span class="tag ok">확인완료</span>' : ""}<span class="amt">${won(x.금액)}</span></div>
-    <div class="guess">추정: <b>${esc(x.추정)}</b></div><div class="how"><b>확인 방법</b> · ${esc(x.확인방법)}</div>
-    <div class="row"><button class="btn sm primary" data-act="cls">계정 정하기</button>
+    <div class="guess">추정: <b>${esc(x.추정)}</b></div>${sugHtml(x)}<div class="how"><b>확인 방법</b> · ${esc(x.확인방법)}</div>
+    <div class="row"><button class="btn sm ${x.추천 && x.추천.length ? "" : "primary"}" data-act="cls">${x.추천 && x.추천.length ? "모르겠음 — 직접 입력" : "계정 정하기"}</button>
     ${x.종류 === "추정 분류" ? '<button class="btn sm" data-act="okguess">추정이 맞음</button>' : ""}
     ${x.확인완료 ? '<button class="btn sm" data-act="undo">다시 확인 필요로</button>' : '<button class="btn sm" data-act="ok">정상 — 확인했음</button>'}</div></div>`).join("")
     : "<div class='card'><p>확인할 거래가 없습니다. 👍</p></div>";
@@ -295,7 +316,13 @@ function drawLeaks() {
     const x = ST.leaks[+d.dataset.i];
     d.querySelectorAll("[data-act]").forEach((b) => b.onclick = async () => {
       const a = b.dataset.act;
-      if (a === "cls") return classifyDialog(x.rows, loadLeaks);
+      if (a === "cls") return classifyDialog(x.rows, loadLeaks, x.추천);
+      if (a === "sug") {
+        const g = x.추천[+b.dataset.k];
+        const r = await api("/api/classify", { ids: x.ids, 구분: g.구분, 계정: g.계정, scope: "all" });
+        if (r.error) return toast(r.error);
+        toast(`'${x.제목}' → ${g.계정} (같은 곳 모두, 다음부터 자동)`); saveMsg(r); ST.meta = null;
+      }
       if (a === "okguess") { const t = x.rows[0]; const r = await api("/api/classify", { ids: [t.id], 구분: t.구분, 계정: t.계정, scope: "all" }); saveMsg(r); }
       else { const r = await api("/api/status", { ids: x.ids, status: a === "ok" ? "확인완료" : "" }); saveMsg(r); }
       await refreshAll();
@@ -304,6 +331,14 @@ function drawLeaks() {
 }
 $("leakFilter").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; ST.leakFilter = b.dataset.v; $("leakFilter").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); drawLeaks(); };
 $("leakKind").onchange = drawLeaks;
+$("leakLookup").onclick = async () => {
+  const b = $("leakLookup"); b.disabled = true; $("leakLookupMsg").textContent = "웹에서 찾는 중… (가맹점이 많으면 1분쯤 걸립니다)";
+  const r = await api("/api/lookup", {});
+  b.disabled = false;
+  if (r.error) { $("leakLookupMsg").innerHTML = `<span class="neg">${esc(r.error)}</span>`; return; }
+  $("leakLookupMsg").innerHTML = `찾음 ${r.찾음}곳 · 못 찾음 ${r.못찾음}곳 · 전에 찾아 둔 곳 ${r.이미}곳${r.오류 ? ` · <span class="neg">${esc(r.오류)}</span>` : ""} — 찾은 업종은 아래 '이것 아닌가요?'에 '웹 검색'으로 나옵니다`;
+  await loadLeaks();
+};
 
 /* ───────── 정기결제 ───────── */
 async function loadSubs() {
@@ -324,6 +359,16 @@ async function loadMatch() {
   $("matchSum").innerHTML = gs.length ? `<div class="tbl-wrap"><table class="t"><tr><th>카드·페이</th><th class="num">통장에서 나간 돈</th><th class="num">사용내역과 맞춤</th><th class="num">내역 없음</th><th class="num">아직 안 낸 사용액 / 충전 없이 쓴 돈</th><th>사용내역 기간</th></tr>` +
     gs.map((g) => `<tr class="${g.내역없음 ? "chk" : ""}"><td><b>${esc(g.이름)}</b> <span class="tag">${g.종류}</span></td><td class="num">${won(g.결제합계)} <span class="muted small">${g.결제건수}건</span></td><td class="num">${won(g.맞춤)}</td><td class="num ${g.내역없음 ? "neg" : ""}">${won(g.내역없음)}</td><td class="num">${won(g.미결제)}</td><td class="small">${g.사용기간 ? g.사용기간.join(" ~ ") + ` · ${g.사용건수}건` : '<span class="neg">사용내역 없음</span>'}</td></tr>`).join("") + "</table></div>"
     : "<p class='muted'>통장에서 나간 카드대금·페이 충전이 아직 없습니다.</p>";
+  const dc = r.double || { cards: [], suspects: [] };
+  $("doubleOut").innerHTML = (dc.cards.length ? `<div class="tbl-wrap"><table class="t"><tr><th>카드</th><th class="num">카드 사용(지출에 듦)</th><th class="num">통장 카드대금</th><th class="num">그중 사용 건과 맞춤(지출에서 뺌)</th><th class="num">내역 없음(지출에 듦)</th><th>점검</th></tr>` +
+    dc.cards.map((c) => `<tr><td><b>${esc(c.이름)}</b></td><td class="num">${won(c.사용합계)} <span class="muted small">${c.사용건수}건</span></td><td class="num">${won(c.대금합계)} <span class="muted small">${c.대금건수}건</span></td><td class="num">${won(c.맞춤)}</td><td class="num ${c.내역없음 ? "neg" : ""}">${won(c.내역없음)}</td><td>${c.정상 ? '<span class="pos">✓ 이중 계산 없음</span>' : '<span class="neg">✗ 확인 필요</span>'}</td></tr>`).join("") + "</table></div>"
+    : "<p class='muted small'>카드 이용내역·카드대금이 아직 없습니다.</p>") +
+    (dc.suspects.length ? `<div class="banner" style="margin-top:10px"><span class="icon-warn"></span><span><b>카드대금으로 보이는데 다른 계정으로 잡힌 출금 ${dc.suspects.length}건</b> — 그대로 두면 카드 사용 건과 두 번 계산될 수 있습니다. 눌러서 '카드대금'으로 정하세요.</span></div><table class="t">` +
+      dc.suspects.map((t) => `<tr data-id="${esc(t.id)}" class="click chk"><td class="nw">${t.일시.slice(0, 10)}</td><td class="nw">${esc(t.출처)}</td><td>${esc(t.내용)}</td><td>${esc(t.구분)} · ${esc(t.계정)}</td><td class="num">${won(t.출금)}</td></tr>`).join("") + "</table>"
+      : (dc.cards.length ? '<p class="small pos" style="margin-top:6px">✓ 카드대금으로 보이는데 다른 계정으로 잡힌 출금 없음</p>' : ""));
+  $("doubleOut").querySelectorAll("tr[data-id]").forEach((tr) => tr.onclick = () => {
+    const t = dc.suspects.find((x) => x.id === tr.dataset.id); if (t) classifyDialog([t], loadMatch);
+  });
   $("matchGroups").innerHTML = gs.map((g, gi) => `<div class="card"><h2>${esc(g.이름)} <span class="tag">${g.종류}</span>
       ${g.내역없음 ? `<span class="tag hi">내역 없음 ${won(g.내역없음)}</span>` : '<span class="tag ok">모두 맞춤</span>'}</h2>
     <p class="sub">${g.종류 === "카드" ? "정기 결제일 대금은 결제일 약 2주 전까지 쓴 것을, 선결제(일부 입금)는 그날까지 쓴 것을 오래된 것부터 갚은 것으로 맞춥니다." : "충전한 돈이 그 뒤 사용내역에 쓰인 것으로 맞춥니다. 남은 '내역 없음'은 페이에 남아 있는 돈이거나 아직 안 넣은 사용내역입니다."}</p>
@@ -395,7 +440,7 @@ async function uploadAll(files) {
       $("upLog").firstChild.remove();
       if (r.need_password) { pw = await askPassword(f.name, r.msg); if (pw === null) { logLine(`<span class="muted">– ${esc(f.name)}: 건너뜀</span>`); break; } continue; }
       if (r.error) { logLine(`<span class="neg">✗ ${esc(r.error)}</span>`); break; }
-      if (r.dup) { logLine(`<span class="muted">= ${esc(f.name)}: 이미 넣은 파일입니다</span>`); break; }
+      if (r.dup) { logLine(`<span class="muted">= ${esc(f.name)}: 이미 넣은 파일입니다${r.filled ? ` — 업종 ${r.filled}건 채움` : ""}</span>`); break; }
       logLine(`<span class="pos">✓</span> <b>${esc(f.name)}</b> — ${esc(r.source)} ${r.period} · ${r.rows}건 중 새 거래 <b>${r.new}건</b>${r.saved === false ? ` <span class="neg">(엑셀 저장 대기: ${esc(r.reason)})</span>` : ""}`);
       break;
     }
@@ -469,6 +514,7 @@ async function loadSettings() {
   $("pwCard").classList.toggle("hidden", !on);
   $("logout").classList.toggle("hidden", !on);
   ST.loginInfo = { on, setup: !!s.login_setup };
+  $("sKakaoMsg").textContent = s.has_kakao_key ? "키가 저장되어 있습니다 (바꾸려면 새 키를 넣고 저장, 지우려면 빈 칸으로 저장)" : "키 없음 — 검색 링크만 씁니다";
   $("verInfo").textContent = `버전 ${s.version} · 설정·로그는 프로그램 폴더의 data 폴더에 있습니다`;
   ["openExcel", "openFolder", "sPick"].forEach((id) => $(id).classList.toggle("hidden", !s.is_local));
   const b = await api("/api/backups");
@@ -490,6 +536,11 @@ $("sPick").onclick = async () => { const r = await api("/api/pick_folder", {}); 
 $("pGo").onclick = async () => { const r = await api("/api/password", { old: $("pOld").value, new: $("pNew").value, new2: $("pNew2").value, code: $("pCode").value }); $("pMsg").textContent = r.ok ? "바꿨습니다. 다시 로그인하세요." : r.error; if (r.ok) setTimeout(() => location.href = "/login", 1200); };
 $("openExcel").onclick = async () => { const r = await api("/api/open", { what: "excel", year: (ST.month || "").slice(0, 4) }); if (r.error) toast(r.error); };
 $("openFolder").onclick = async () => { const r = await api("/api/open", { what: "folder" }); if (r.error) toast(r.error); };
+$("sKakaoSave").onclick = async () => {
+  const r = await api("/api/settings", { kakao_rest_key: $("sKakao").value.trim() });
+  if (r.error) return toast(r.error);
+  $("sKakao").value = ""; $("sKakaoMsg").textContent = r.has_kakao_key ? "저장했습니다 — [새는 돈] 탭에서 '업종 웹에서 찾기'를 누르세요" : "키를 지웠습니다";
+};
 $("loginToggle").onclick = async () => {
   const on = ST.loginInfo && ST.loginInfo.on;
   const msg = on ? "로그인을 끌까요? 허용된 주소의 기기는 비밀번호 없이 들어오게 됩니다."

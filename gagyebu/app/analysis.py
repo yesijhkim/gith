@@ -264,6 +264,49 @@ def match_leaks(txns, matches):
     return items
 
 
+CARD_WORD = re.compile(r"카드|CARD", re.I)
+
+
+def double_check(txns, matches):
+    """카드 이중 계산 점검: 카드 사용 건은 지출로 한 번, 통장의 카드대금은 '내역 없음' 부분만 지출에 들어가는지.
+    또 통장 출금 중 카드대금 같아 보이는데 다른 계정으로 잡혀 이중 계산될 위험이 있는 것(의심)을 찾는다."""
+    from match import card_company, is_card_file_txn
+    out = []
+    for m in matches:
+        if m["종류"] != "카드":
+            continue
+        co = m["키"].split(":", 1)[1]
+        use = [t for t in txns if is_card_file_txn(t) and t.get("_묶음") == m["키"]]
+        pays = [t for t in txns if t["구분"] == GU_CARDPAY and t.get("_묶음") == m["키"] and t["출금"] > 0]
+        use_spend = sum(spend_amount(t) for t in use)
+        pay_total = sum(t["출금"] for t in pays)
+        pay_counted = sum(spend_amount(t) for t in pays)
+        nodetail = sum(t.get("_내역없음", 0) for t in pays)
+        matched = sum(t.get("_맞춤", 0) for t in pays)
+        ok = pay_counted == nodetail and matched + nodetail == pay_total
+        out.append(dict(키=m["키"], 이름=m["이름"], 회사=co, 사용합계=use_spend, 사용건수=len(use), 대금합계=pay_total, 대금건수=len(pays),
+                        맞춤=matched, 내역없음=nodetail, 지출에든대금=pay_counted, 정상=ok))
+    sus = []
+    for t in txns:
+        if t["출금"] <= 0 or t["구분"] in (GU_CARDPAY,) or is_card_file_txn(t) or t.get("거래구분") == "페이사용":
+            continue
+        text = f"{t['내용']} {t.get('메모', '')} {t.get('거래구분', '')}"
+        if CARD_WORD.search(text) and card_company(text) and t["구분"] in (GU_SPEND, GU_CHECK):
+            sus.append(t)
+    return dict(cards=out, suspects=sus)
+
+
+def double_leaks(txns, matches):
+    items = []
+    for t in double_check(txns, matches)["suspects"]:
+        items.append(dict(종류="카드대금 의심(이중 계산 위험)", 중요도="높음", 제목=f"{t['내용']} {t['출금']:,}원",
+                          추정="카드 대금 같은데 '카드대금'으로 잡히지 않아, 카드 사용 건과 함께 두 번 지출로 계산될 수 있음",
+                          확인방법="카드대금이 맞으면 [계정 정하기] → 구분 '카드대금'. 다음부터 같은 이름은 자동으로 카드대금이 됩니다.",
+                          금액=t["출금"], 날짜=t["일시"].strftime("%Y-%m-%d"), 월=t["월"], ids=[t["ID"]],
+                          확인완료=t.get("확인상태") == "확인완료"))
+    return items
+
+
 def sort_leaks(items):
     order = {"높음": 0, "보통": 1, "낮음": 2}
     items.sort(key=lambda x: (x["확인완료"], order[x["중요도"]], x["날짜"]))
@@ -285,6 +328,16 @@ def leaks(txns, subs=None, settings=None):
                           월=ts[0]["월"], ids=[t["ID"] for t in ts],
                           확인완료=all(t.get("확인상태") == "확인완료" for t in ts)))
 
+    # 모르는 거래: 같은 곳(이름)·같은 종류는 한 항목으로 묶음 → 한 번에 정하기
+    groups = {}
+
+    def add_unknown(kind, level, title, guess, how, ts):
+        k = (kind, norm_name(title), guess)
+        if k in groups:
+            groups[k][5].extend(ts)
+        else:
+            groups[k] = [kind, level, title, guess, how, list(ts)]
+
     for t in txns:
         if t["구분"] != GU_CHECK:
             continue
@@ -293,30 +346,31 @@ def leaks(txns, subs=None, settings=None):
         if t["입금"] > 0:
             g = ("회사에서 들어온 급여 외 돈 (경비 정산·상여?)" if "회사 이름" in t.get("근거", "") else
                  "개인에게서 받은 돈으로 보임" if PERSON_RE.match(name) else "들어온 이유를 모르는 돈")
-            add("모르는 입금", "보통", name, g, HOW["받은돈"], [t])
+            add_unknown("모르는 입금", "보통", name, g, HOW["받은돈"], [t])
         elif is_card_txn(t):
             if re.search(r"[A-Z]{3,}", up) and not re.search(r"[가-힣]", name):
-                add("모르는 결제", "높음", name, "해외·온라인 결제(구독 가능성)", HOW["해외"], [t])
+                add_unknown("모르는 결제", "높음", name, "해외·온라인 결제(구독 가능성)", HOW["해외"], [t])
             elif re.search(r"PAY|페이", up):
-                add("모르는 결제", "보통", name, "간편결제로 산 물건", HOW["페이"], [t])
+                add_unknown("모르는 결제", "보통", name, "간편결제로 산 물건", HOW["페이"], [t])
             else:
-                add("모르는 결제", "높음", name, "업종을 알 수 없는 가맹점", HOW["카드"], [t])
+                add_unknown("모르는 결제", "높음", name, "업종을 알 수 없는 가맹점", HOW["카드"], [t])
         else:
             if re.search(r"CMS|자동이체|출금이체|펌뱅킹|자동납부", up + kind.upper()):
-                add("모르는 출금", "높음", name, "자동이체로 빠져나간 돈", HOW["자동이체"], [t])
+                add_unknown("모르는 출금", "높음", name, "자동이체로 빠져나간 돈", HOW["자동이체"], [t])
             elif re.search(r"ATM|현금|CD", up + kind.upper()):
-                add("모르는 출금", "보통", name, "현금 인출", HOW["현금"], [t])
+                add_unknown("모르는 출금", "보통", name, "현금 인출", HOW["현금"], [t])
             elif PERSON_RE.match(name):
-                add("모르는 출금", "높음", name, "개인에게 보낸 송금", HOW["송금"], [t])
+                add_unknown("모르는 출금", "높음", name, "개인에게 보낸 송금", HOW["송금"], [t])
             elif re.search(r"PAY|페이", up):
-                add("모르는 출금", "보통", name, "간편결제 충전", HOW["페이"], [t])
+                add_unknown("모르는 출금", "보통", name, "간편결제 충전", HOW["페이"], [t])
             else:
-                add("모르는 출금", "높음", name, "어디로 나갔는지 모르는 돈", HOW["송금"], [t])
-
-    # 추정 분류 (계정은 정했지만 확실하지 않음)
+                add_unknown("모르는 출금", "높음", name, "어디로 나갔는지 모르는 돈", HOW["송금"], [t])
+    # 추정 분류 (계정은 정했지만 확실하지 않음) — 같은 곳은 한 항목
     for t in txns:
         if t["구분"] == GU_SPEND and t.get("추정") and t.get("추정") != "환불":
-            add("추정 분류", "낮음", t["내용"], f"{t['계정']}로 추정 — {t['추정']}", HOW["추정"], [t])
+            add_unknown("추정 분류", "낮음", t["내용"], f"{t['계정']}로 추정 — {t['추정']}", HOW["추정"], [t])
+    for kind, level, title, guess, how, ts in groups.values():
+        add(kind, level, title, guess, how, ts)
 
     # 수수료·연체
     for t in txns:

@@ -25,6 +25,7 @@ DEFAULTS = {
     "monthly_budget": 0,
     "session_hours": 12,
     "login_enabled": False,           # 시험 기간: 로그인(비밀번호+OTP) 끔 — 시험이 끝나면 [설정]에서 켬 (접속 주소 제한은 항상 켜짐)
+    "kakao_rest_key": "",             # (선택) 카카오 지도 검색 키 — 모르는 가맹점 업종을 웹에서 찾을 때
     "auth": {},
 }
 
@@ -98,7 +99,8 @@ def version():
 def public_settings(s=None):
     """화면에 보여줄 설정 (비밀 정보 제외)"""
     s = s or load()
-    out = {k: v for k, v in s.items() if k != "auth"}
+    out = {k: v for k, v in s.items() if k not in ("auth", "kakao_rest_key")}
+    out["has_kakao_key"] = bool((s.get("kakao_rest_key") or "").strip())
     out["output_dir"] = output_dir(s)
     out["version"] = version()
     return out

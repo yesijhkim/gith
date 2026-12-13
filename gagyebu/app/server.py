@@ -27,6 +27,7 @@ import config  # noqa: E402
 import match as MT  # noqa: E402
 import parsers as P  # noqa: E402
 import store as S  # noqa: E402
+import suggest as SG  # noqa: E402
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 MAX_BODY = 40 * 1024 * 1024
@@ -77,7 +78,9 @@ def matches_json():
         out.append(dict({k: v for k, v in m.items() if k != "fund_ids"}, funds=funds,
                         open_use=[row_json(t) for t in open_use], how=how))
     wallets = PAY_NAMES + [m["이름"] for m in st.get("matches", []) if m["종류"] == "페이" and m["이름"] not in PAY_NAMES]
-    return dict(groups=out, wallets=wallets, pay_how={w: A.pay_how(w) for w in wallets})
+    dc = A.double_check(st["txns"], st.get("matches", []))
+    return dict(groups=out, wallets=wallets, pay_how={w: A.pay_how(w) for w in wallets},
+                double=dict(cards=dc["cards"], suspects=[row_json(t) for t in dc["suspects"]]))
 
 
 def overview(month=None, year=None):
@@ -128,14 +131,37 @@ def status_json():
                 folder_set=bool(out), login=auth.login_enabled())
 
 
+SUGGEST_KINDS = ("모르는 입금", "모르는 결제", "모르는 출금", "추정 분류")
+
+
 def leaks_json():
     st = STORE.state()
     by_id = {t["ID"]: t for t in st["txns"]}
+    sg = SG.Suggester(st["txns"], st["dictionary"])
     out = []
     for it in st["leaks"]:
         d = dict(it)
-        d["rows"] = [row_json(by_id[i]) for i in it["ids"] if i in by_id]
+        ts = [by_id[i] for i in it["ids"] if i in by_id]
+        d["rows"] = [row_json(t) for t in ts]
+        if ts and it["종류"] in SUGGEST_KINDS:
+            t = ts[0]
+            d["추천"] = sg.suggest(t)
+            if not A.PERSON_RE.match(t["내용"]):
+                d["링크"] = SG.links(t["내용"])
+                d["웹"] = SG.web_info(t["내용"])
         out.append(d)
+    return out
+
+
+def unknown_names():
+    """웹에서 찾아볼 이름 (모르는 결제·출금 중 사람 이름이 아닌 것)"""
+    seen, out = set(), []
+    for it in STORE.state()["leaks"]:
+        if it["종류"] in ("모르는 결제", "모르는 출금", "추정 분류") and not A.PERSON_RE.match(it["제목"]):
+            c = SG.core_name(it["제목"])
+            if c and c not in seen:
+                seen.add(c)
+                out.append(it["제목"])
     return out
 
 
@@ -360,6 +386,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(dict(ok=True, **r))
             if path == "/api/status":
                 return self._json(dict(ok=True, **STORE.set_status(d.get("ids") or [], d.get("status") or "")))
+            if path == "/api/lookup":
+                names = d.get("names") or unknown_names()
+                r = SG.web_lookup(names, config.load())
+                log.info("웹 업종 찾기: %s", r)
+                return self._json(dict(ok=True, **r))
             if path == "/api/manual":
                 dt = P.parse_dt(d.get("date"))
                 amt = abs(P.num(d.get("amount")))
@@ -398,6 +429,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(dict(ok=True, **STORE.dict_save(d.get("entries") or [])))
             if path == "/api/settings":
                 self._save_settings(d)
+                if set(d) <= {"kakao_rest_key"}:
+                    return self._json({"ok": True, "has_kakao_key": bool(d.get("kakao_rest_key"))})
                 if set(d) <= {"login_enabled"}:
                     log.info("로그인 %s (%s)", "켬" if d.get("login_enabled") else "끔", self.ip)
                     return self._json({"ok": True, "login": auth.login_enabled(), "setup": auth.is_setup()})
@@ -416,22 +449,20 @@ class Handler(BaseHTTPRequestHandler):
                 if not out:
                     return self._json({"error": "저장 폴더가 정해지지 않았습니다 — 위에서 일계표 폴더를 고르세요"}, 400)
                 lines = []
-                try:
-                    os.makedirs(out, exist_ok=True)
-                    how = S.probe_folder(out)
-                    lines.append(f"✓ 시험 엑셀 쓰기·다시 열기·지우기 성공 ({how}) — {out}")
-                except S.SaveBlocked as e:
-                    lines.append(f"✗ 시험 엑셀 저장 실패: {e.step} 단계, {e.code()} — 백신·문서보안·동기화 프로그램이 막고 있을 수 있습니다")
-                except OSError as e:
-                    lines.append(f"✗ 폴더에 쓸 수 없습니다: {e}")
-                d = os.path.dirname(out)
-                for n in sorted(os.listdir(out)) if os.path.isdir(out) else []:
-                    if n.startswith("~$"):
-                        lines.append(f"! 엑셀 잠금 파일 있음: {n} (엑셀에서 열려 있거나, 엑셀이 비정상 종료되며 남은 파일)")
+                if not os.path.isdir(os.path.dirname(out)):
+                    lines.append(f"✗ 일계표 폴더에 연결할 수 없습니다: {os.path.dirname(out)} (네트워크 드라이브라면 탐색기에서 먼저 열어 주세요)")
+                else:
+                    try:
+                        os.makedirs(out, exist_ok=True)
+                    except OSError as e:
+                        lines.append(f"✗ '개인 월간표' 폴더를 만들 수 없습니다: {e}")
+                    res = S.diagnose_folder(out if os.path.isdir(out) else os.path.dirname(out))
+                    lines += [("✓ " if ok else "✗ ") + n + ("" if ok else f" — {err}") for n, ok, err in res]
+                    lines.append("→ " + S.folder_verdict(res))
                 r = STORE.flush()
-                lines.append("✓ 가계부 엑셀 저장 완료" if r.get("saved") else f"✗ 가계부 엑셀 저장 대기: {r.get('reason')}")
-                log.info("저장 시험: %s", " | ".join(lines))
-                return self._json(dict(ok=True, lines=lines, saved=r.get("saved"), folder=d))
+                lines.append("✓ 가계부 엑셀을 일계표 폴더에 저장했습니다" if r.get("saved") else f"✗ 아직 저장 대기: {r.get('reason')}")
+                log.info("저장 시험 (%s): %s", out, " | ".join(lines))
+                return self._json(dict(ok=True, lines=lines, saved=r.get("saved")))
             if path == "/api/discard_pending":
                 STORE.discard_pending()
                 return self._json({"ok": True})
@@ -443,7 +474,11 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"error": "폴더 열기는 가계부가 설치된 PC에서만 됩니다"})
                 target = config.output_dir()
                 if d.get("what") == "excel":
-                    target = os.path.join(target, f"개인월간표_{int(d.get('year') or datetime.now().year)}.xlsx")
+                    name = f"개인월간표_{int(d.get('year') or datetime.now().year)}.xlsx"
+                    target = os.path.join(target, name)
+                    local = os.path.join(STORE.local_dir(), name)
+                    if STORE.pending_reason and os.path.exists(local):
+                        target = local   # 일계표 폴더에 못 쓴 동안은 이 PC 보관본(최신)을 엶
                 if not os.path.exists(target):
                     return self._json({"error": "아직 파일이 없습니다"})
                 if hasattr(os, "startfile"):
@@ -482,6 +517,8 @@ class Handler(BaseHTTPRequestHandler):
             s["salary_min"] = max(0, P.num(d.get("salary_min")))
         if "budget" in d:
             s["monthly_budget"] = max(0, P.num(d.get("budget")))
+        if "kakao_rest_key" in d:
+            s["kakao_rest_key"] = (d.get("kakao_rest_key") or "").strip()
         if "login_enabled" in d:
             if not auth.is_local(self.ip):
                 raise ValueError("로그인 켜기·끄기는 가계부가 설치된 PC에서만 할 수 있습니다")
@@ -543,8 +580,9 @@ def check_folder(folder, sub):
         os.makedirs(out, exist_ok=True)
         S.probe_folder(out)
     except S.SaveBlocked as e:
-        raise ValueError(f"이 폴더에 엑셀을 저장할 수 없습니다: {out}  [{e.step} 단계, {e.code()}] "
-                         "— 백신·보안(문서보안) 프로그램이 막는지 확인해 주세요")
+        res = S.diagnose_folder(out) if os.path.isdir(out) else []
+        raise ValueError(f"이 폴더에 엑셀을 저장할 수 없습니다: {out}  [{e.step}] — " + (S.folder_verdict(res) if res else
+                         "백신·보안(문서보안) 프로그램이 막는지 확인해 주세요"))
     except OSError as e:
         raise ValueError(f"이 폴더에 저장할 수 없습니다 (권한 확인): {out}  [{e.strerror or e}]")
     return out

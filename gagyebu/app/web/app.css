@@ -119,6 +119,12 @@ table.t tr.excl td { color: var(--ink-2); }
 .leak .title { font-weight: 700; font-size: 15px; }
 .leak .amt { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
 .leak .guess { margin: 6px 0 4px; }
+.sug { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.sug-q { font-weight: 700; font-size: 13px; margin-right: 2px; }
+.chip { border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); border-radius: 10px; padding: 5px 10px; cursor: pointer; font: inherit; font-size: 13px; font-weight: 600; text-align: left; display: inline-flex; flex-direction: column; line-height: 1.25; max-width: 260px; }
+.chip small { font-weight: 400; color: var(--ink-2); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+.chip:hover, .chip.on { border-color: var(--accent, #2a6df4); background: var(--surface); }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .leak .how, .card .how { font-size: 13px; color: var(--ink-2); background: var(--surface-2); padding: 8px 10px; border-radius: 8px; margin: 6px 0; }
 .leak .how b, .card .how b { color: var(--ink); }
 

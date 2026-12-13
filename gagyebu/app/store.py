@@ -61,8 +61,13 @@ def _busy(e):
         getattr(e, "errno", None) in (errno.EACCES, errno.EBUSY, errno.EPERM)
 
 
+QUICK = threading.local()  # 폴더가 방금도 막혀 있었으면 화면 작업 때는 다시 시도 없이 바로 넘어감(1분마다 자동 재시도는 따로)
+
+
 def retry(fn, step, tries=6):
     """백신 검사·동기화 프로그램이 방금 쓴 파일을 잠깐 잡는 경우가 많아 몇 초 동안 다시 시도"""
+    if getattr(QUICK, "on", False):
+        tries = 1
     delay, last = 0.2, None
     for i in range(tries):
         try:
@@ -83,42 +88,115 @@ def excel_open(path):
     return any(os.path.exists(os.path.join(d, x)) for x in ("~$" + n, "~$" + n[2:]))
 
 
+def _err_text(e):
+    if e is None:
+        return ""
+    w = getattr(e, "winerror", None)
+    return f"오류 {w}" if w else (f"오류 {e.errno}" if getattr(e, "errno", None) else e.__class__.__name__)
+
+
 def write_file_safely(path, data):
-    """data(바이트)를 path 에 안전하게 쓴다: 임시 파일 → 바꿔 넣기. 바꿔 넣기가 계속 막히면 직접 덮어쓰기."""
-    d = os.path.dirname(path)
+    """data(바이트)를 path 에 쓴다. 차례로 시도:
+       ① 임시 파일(점·.tmp 없는 이름)에 쓰고 바꿔 넣기  ② 그 자리에 직접 쓰기(있으면 덮어쓰기)
+       둘 다 막히면 SaveBlocked (어느 단계에서 어떤 오류였는지 담아서)"""
+    d, base = os.path.dirname(path), os.path.splitext(os.path.basename(path))[0]
     if excel_open(path):
         raise SaveBlocked("엑셀에서 열려 있음", excel=True)
-    tmp = os.path.join(d, f".저장중_{os.path.splitext(os.path.basename(path))[0]}_{os.getpid()}.tmp")
+    tmp = os.path.join(d, f"{base}_저장중{os.getpid()}")
+    tried = []
 
     def w():
         with open(tmp, "wb") as f:
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-    retry(w, "임시 파일 쓰기")
     try:
+        retry(w, "임시 파일 쓰기", tries=3)
         retry(lambda: os.replace(tmp, path), "바꿔 넣기", tries=5)
         return "바꿔 넣기"
-    except SaveBlocked as first:
-        if excel_open(path):
+    except SaveBlocked as e:
+        tried.append(e)
+    finally:
+        if os.path.exists(tmp):
             _remove_quiet(tmp)
-            raise SaveBlocked("엑셀에서 열려 있음", excel=True)
+    if excel_open(path):
+        raise SaveBlocked("엑셀에서 열려 있음", excel=True)
 
-        def over():
-            with open(path, "wb") as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-            if os.path.getsize(path) != len(data):
-                raise OSError(errno.EIO, "크기가 다름")
+    def over():
+        with open(path, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if os.path.getsize(path) != len(data):
+            raise OSError(errno.EIO, "크기가 다름")
+    try:
+        retry(over, "직접 쓰기", tries=4)
+        log.info("임시 파일 방식이 막혀(%s %s) 직접 썼습니다: %s", tried[0].step, tried[0].code(), path)
+        return "직접 쓰기"
+    except SaveBlocked as e:
+        tried.append(e)
+    raise SaveBlocked(" → ".join(f"{x.step} {x.code()}".strip() for x in tried), tried[-1].err)
+
+
+FOLDER_TESTS = [
+    ("일반 파일 만들기", "가계부_쓰기시험.txt", "txt"),
+    ("점(.)으로 시작하는 파일 만들기", ".가계부_쓰기시험.txt", "txt"),
+    ("엑셀(.xlsx) 파일 만들기", "가계부_쓰기시험.xlsx", "xlsx"),
+    ("이름 바꾸기 (txt → xlsx)", "가계부_쓰기시험2.txt", "rename"),
+]
+
+
+def diagnose_folder(folder):
+    """이 폴더에서 어떤 쓰기가 되고 어떤 쓰기가 막히는지 하나씩 시험 (시험 파일은 지움). [(이름, 성공, 오류)]"""
+    wb = openpyxl.Workbook()
+    wb.active["A1"] = "저장 시험"
+    buf = io.BytesIO()
+    wb.save(buf)
+    out = []
+    for name, fn, kind in FOLDER_TESTS:
+        p = os.path.join(folder, fn)
+        made = [p]
         try:
-            retry(over, "덮어쓰기")
-        except SaveBlocked as e:
-            _remove_quiet(tmp)
-            raise SaveBlocked(f"{first.step}·{e.step}", e.err or first.err)
-        _remove_quiet(tmp)
-        log.info("바꿔 넣기가 막혀(%s) 직접 덮어썼습니다: %s", first.code(), path)
-        return "덮어쓰기"
+            with open(p, "wb") as f:
+                f.write(buf.getvalue() if kind == "xlsx" else "가계부 쓰기 시험".encode("utf-8"))
+            if kind == "rename":
+                p2 = os.path.join(folder, "가계부_쓰기시험2.xlsx")
+                made.append(p2)
+                os.replace(p, p2)
+            out.append((name, True, ""))
+        except OSError as e:
+            out.append((name, False, f"{_err_text(e)} {e.strerror or ''}".strip()))
+        for m in made:
+            _remove_quiet(m)
+    for n in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if FILE_RE.match(n):
+            p = os.path.join(folder, n)
+            try:
+                with open(p, "ab"):   # 내용은 건드리지 않고 쓰기 권한만 확인
+                    pass
+                out.append((f"기존 {n} 쓰기 권한", True, ""))
+            except OSError as e:
+                out.append((f"기존 {n} 쓰기 권한", False, f"{_err_text(e)} {e.strerror or ''}".strip()))
+    return out
+
+
+def folder_verdict(results):
+    bad = [n for n, ok, _ in results if not ok]
+    if not bad:
+        return "이 폴더에 쓰는 데 문제가 없습니다."
+    if len(bad) >= len(FOLDER_TESTS):
+        return ("이 폴더에는 이 프로그램이 파일을 전혀 만들 수 없습니다 (윈도우가 '접근 거부'). "
+                "회사 보안 프로그램(랜섬웨어 차단·문서보안)이 막거나 폴더 권한이 읽기 전용입니다. "
+                "보안 프로그램에서 '%LOCALAPPDATA%\\Gagyebu\\python\\pythonw.exe' 를 예외(허용)로 등록하거나, "
+                "[저장 위치]를 쓰기가 되는 다른 폴더로 바꿔 주세요. 그동안 엑셀은 이 PC에 보관됩니다.")
+    if any("엑셀" in b for b in bad) or any("이름 바꾸기" in b for b in bad):
+        return ("일반 파일은 되는데 엑셀 파일 만들기·이름 바꾸기가 막힙니다 — 회사 문서보안(DRM)이 엑셀 파일을 막는 것으로 보입니다. "
+                "문서보안 담당자에게 이 프로그램(pythonw.exe) 허용을 요청하거나, 저장 위치를 다른 폴더로 바꿔 주세요.")
+    if any("점(.)" in b for b in bad):
+        return "점(.)으로 시작하는 파일만 막힙니다 (NAS 설정). 새 버전은 그런 이름을 쓰지 않으므로 저장됩니다."
+    if any("기존" in b for b in bad):
+        return "기존 엑셀 파일에 쓰기 권한이 없습니다 (읽기 전용이거나 다른 사람이 열어 둠). 파일 속성·권한을 확인해 주세요."
+    return "일부 쓰기가 막힙니다: " + ", ".join(bad)
 
 
 def _remove_quiet(p):
@@ -148,7 +226,7 @@ def probe_folder(folder):
     wb.active["A1"] = "저장 시험"
     buf = io.BytesIO()
     wb.save(buf)
-    path = os.path.join(folder, "~저장시험.xlsx")
+    path = os.path.join(folder, "가계부_저장시험.xlsx")
     try:
         how = write_file_safely(path, buf.getvalue())
         chk = openpyxl.load_workbook(path, read_only=True)
@@ -172,6 +250,16 @@ def base_key(t):
     return "|".join(str(x) for x in (t["출처"], dt, t["내용"], t["출금"], t["입금"], t.get("잔액"), t.get("거래구분", "")))
 
 
+_NORM = re.compile(r"[\s\W_]+")
+
+
+def dup_key(t):
+    """중복 판단용 (파일 형식이 달라도 같은 거래면 같게): 출처·날짜(일)·금액·내용(띄어쓰기·기호 무시)"""
+    d = t["일시"].strftime("%Y-%m-%d") if isinstance(t["일시"], datetime) else str(t["일시"])[:10]
+    desc = _NORM.sub("", str(t.get("내용") or "")).upper()
+    return "|".join((t["출처"], d, str(t["출금"]), str(t["입금"]), desc))
+
+
 def make_id(key, n):
     h = hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
     return h if n <= 1 else f"{h}-{n}"
@@ -187,6 +275,7 @@ class Store:
         self._state = None
         self.pending_reason = ""
         self.last_saved = ""
+        self._blocked_at = 0.0     # 일계표 폴더가 마지막으로 막힌 시각
 
     # ───────── 경로 ─────────
     def out_dir(self):
@@ -370,7 +459,7 @@ class Store:
         matches = MT.reconcile(txns)
         starts = C.assign_months(txns, s)
         subs = A.subscriptions(txns)
-        items = A.sort_leaks(A.leaks(txns, subs, s) + A.match_leaks(txns, matches))
+        items = A.sort_leaks(A.leaks(txns, subs, s) + A.match_leaks(txns, matches) + A.double_leaks(txns, matches))
         return dict(txns=txns, dictionary=dic, files=files, starts=starts, subs=subs, leaks=items, settings=s, matches=matches)
 
     # ───────── 쓰기 ─────────
@@ -378,7 +467,12 @@ class Store:
         """새 상태를 엑셀에 쓴다. 잠김·연결 끊김이면 대기중.json에 보관."""
         st = self._compute(raw, dictionary, files)
         self._raw, self._dict, self._files, self._state = raw, dictionary, files, st
-        result = self._write(st)
+        # 일계표 폴더가 2분 안에 '윈도우가 막음'이었으면 화면에서 누를 때마다 몇 초씩 기다리지 않게 빠르게 시도
+        QUICK.on = time.time() - self._blocked_at < 120
+        try:
+            result = self._write(st)
+        finally:
+            QUICK.on = False
         self._sig = self._signature()
         return result
 
@@ -392,7 +486,7 @@ class Store:
             os.makedirs(os.path.join(d, "백업"), exist_ok=True)
             years = {int(t["월"][:4]) for t in st["txns"]} or {datetime.now().year}
             years |= {y for y, _ in self.year_files()}
-            for p in glob.glob(os.path.join(d, ".저장중_*")):  # 지난번에 못 지운 임시 파일 정리
+            for p in glob.glob(os.path.join(d, ".저장중_*")) + glob.glob(os.path.join(d, "*_저장중*")):  # 못 지운 임시 파일 정리
                 if time.time() - os.path.getmtime(p) > 600:
                     _remove_quiet(p)
             for y in sorted(years):
@@ -400,11 +494,11 @@ class Store:
                 try:
                     self._write_year(y, path, st)
                 except SaveBlocked as e:
-                    log.warning("엑셀 저장 못함 %s: 단계=%s %s (%r)", os.path.basename(path), e.step, e.code(), e.err)
+                    log.warning("엑셀 저장 못함 %s: %s (%r)", path, e.step, e.err)
                     if e.excel:
                         locked.append(os.path.basename(path))
                     else:
-                        busy.append(f"{os.path.basename(path)}({e.step}, {e.code()})")
+                        busy.append(f"{os.path.basename(path)}({e.step})")
                 except StoreError as e:
                     errors.append(str(e))
         except StoreError as e:
@@ -416,14 +510,21 @@ class Store:
             if locked:
                 parts.append("엑셀에서 열려 있어 저장하지 못한 파일: " + ", ".join(locked) + " — 엑셀을 닫으면 자동으로 저장됩니다.")
             if busy:
-                parts.append("다른 프로그램(백신 검사·동기화·보안 프로그램 등)이 파일을 잡고 있어 저장하지 못한 파일: " + ", ".join(busy)
-                             + " — 1분마다 자동으로 다시 저장합니다. 계속되면 [설정 → 저장 시험]을 눌러 보세요.")
+                parts.append("일계표 폴더에 엑셀을 쓰지 못했습니다(윈도우가 막음): " + ", ".join(busy)
+                             + " — 1분마다 자동으로 다시 시도합니다. 원인은 [설정 → 저장 시험]으로 확인하세요.")
             parts += errors
+            local = self._write_local(st) if (busy or errors) and not locked else ""
+            if local:
+                parts.append(f"그동안 엑셀은 이 PC에 보관했습니다: {local} ([설정 → 이 PC에서 엑셀 열기]로 볼 수 있음)")
             reason = " ".join(parts)
+            if busy and not locked:
+                self._blocked_at = time.time()
             self._save_pending(reason)
             return dict(saved=False, reason=reason, locked=locked, busy=busy)
+        self._blocked_at = 0.0
         if os.path.exists(self.pending_path()):
             os.remove(self.pending_path())
+        shutil.rmtree(self.local_dir(), ignore_errors=True)   # 일계표 폴더에 저장됐으면 이 PC 보관본은 지움
         self.pending_reason = ""
         self.last_saved = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         return dict(saved=True, reason="", locked=[])
@@ -455,6 +556,28 @@ class Store:
             for o in olds[:-KEEP_BACKUPS]:
                 _remove_quiet(o)
         write_file_safely(path, data)
+
+    @staticmethod
+    def local_dir():
+        return os.path.join(config.data_dir(), "엑셀_이PC보관")
+
+    def _write_local(self, st):
+        """일계표 폴더에 못 쓸 때, 같은 엑셀을 이 PC(data 폴더)에 만들어 둠 — 보기용. 데이터 원본은 대기중.json"""
+        try:
+            d = self.local_dir()
+            os.makedirs(d, exist_ok=True)
+            years = {int(t["월"][:4]) for t in st["txns"]} or {datetime.now().year}
+            for y in sorted(years):
+                wb = R.build_workbook(y, st["txns"], st["starts"], st["dictionary"], st["files"], st["leaks"], st["subs"],
+                                      st["settings"], st.get("matches"))
+                p = os.path.join(d, f"개인월간표_{y}.xlsx")
+                if excel_open(p):
+                    continue
+                wb.save(p)
+            return d
+        except Exception as e:  # 보관본은 덤 — 실패해도 데이터는 대기중.json 에 있음
+            log.warning("이 PC 보관 엑셀 만들기 실패: %s", e)
+            return ""
 
     def _save_pending(self, reason):
         p = self.pending_path()
@@ -492,7 +615,8 @@ class Store:
         with self.lock:
             self._load()
             sig = f"{name}|{len(content)}|{hashlib.sha1(content).hexdigest()[:10]}"
-            if any(f.get("서명") == sig for f in self._files):
+            same_file = any(f.get("서명") == sig for f in self._files)
+            if same_file and not self._needs_biz():
                 return dict(dup=True)
             src, txns = P.parse_file(content, name, password, source)
             if source.endswith("페이") or source in ("온누리상품권",):
@@ -503,25 +627,47 @@ class Store:
                 if not txns:
                     raise P.NotBankFile("사용내역 줄을 찾지 못했습니다")
             now = datetime.now().strftime("%Y-%m-%d %H:%M")
-            kept = defaultdict(int)
+            # 같은 거래는 한 번만: 이미 있는 것과 (출처·날짜·금액·내용)이 같으면 건너뜀.
+            # 같은 날 같은 곳에서 같은 금액을 두 번 쓴 경우는 '이 파일 안의 개수'와 '이미 있는 개수'를 비교해서 모자란 만큼만 넣음.
+            kept, ids = defaultdict(int), defaultdict(int)
             for t in self._raw:
-                kept[base_key(t)] += 1
+                kept[dup_key(t)] += 1
+                ids[base_key(t)] += 1
             in_file = defaultdict(int)
             raw = list(self._raw)
-            new = 0
+            no_biz = defaultdict(list)  # 업종(기관) 칸이 빈 기존 거래 — 업종이 있는 파일을 다시 넣으면 채움
+            for i, t in enumerate(raw):
+                if not t.get("기관"):
+                    no_biz[dup_key(t)].append(i)
+            new = filled = 0
             for t in txns:
-                k = base_key(t)
+                k = dup_key(t)
                 in_file[k] += 1
-                if in_file[k] > kept[k]:
+                if in_file[k] <= kept[k] and t.get("기관") and no_biz.get(k):
+                    i = no_biz[k].pop(0)
+                    raw[i] = dict(raw[i], 기관=t["기관"])
+                    filled += 1
+                if in_file[k] > kept[k] and not same_file:
                     kept[k] += 1
-                    t.update(ID=make_id(k, kept[k]), 지정구분="", 지정계정="", 확인상태="", 내메모="", 원본파일=name, 가져온시각=now)
+                    b = base_key(t)
+                    ids[b] += 1
+                    t.update(ID=make_id(b, ids[b]), 지정구분="", 지정계정="", 확인상태="", 내메모="", 원본파일=name, 가져온시각=now)
                     raw.append(t)
                     new += 1
+            if same_file:  # 같은 파일을 다시 넣음 — 새 거래는 없고, 빠진 업종만 채움
+                if not filled:
+                    return dict(dup=True)
+                res = self._commit(raw, list(self._dict), list(self._files))
+                return dict(dup=True, filled=filled, **res)
             dates = [t["일시"] for t in txns]
             files = list(self._files) + [dict(서명=sig, 파일=name, 출처=src, 거래=len(txns), 신규=new,
                                               기간=f"{min(dates):%Y.%m.%d} ~ {max(dates):%Y.%m.%d}", 가져온시각=now)]
             res = self._commit(raw, list(self._dict), files)
-            return dict(dup=False, rows=len(txns), new=new, source=src, period=files[-1]["기간"], **res)
+            return dict(dup=False, rows=len(txns), new=new, filled=filled, source=src, period=files[-1]["기간"], **res)
+
+    def _needs_biz(self):
+        """업종 칸이 빈 카드 거래가 있는지 (예전 버전으로 넣은 카드 파일)"""
+        return any(not t.get("기관") and C.is_card_txn(t) for t in self._raw)
 
     def _manual_txn(self, raw, dt, desc, amount, direction, gu="", acct="", memo="", source=""):
         """직접 입력 한 건. source = '' (현금 등) 또는 페이 이름(예: 쿠팡페이 → 그 페이의 사용내역)"""

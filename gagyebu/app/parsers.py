@@ -281,6 +281,7 @@ def load_hyundai(rows):
     c_dt, c_card, c_m = col(cells, "이용일"), col(cells, "카드번호"), col(cells, "가맹점명")
     c_use, c_appr, c_st = col(cells, "이용금액"), col(cells, "승인금액"), col(cells, "상태")
     c_inst = col(cells, "할부")
+    c_biz = col(cells, *BIZ_COLS)
     if c_use is None and c_appr is None:
         raise NotBankFile("금액 칸을 찾지 못했습니다")
     out = []
@@ -294,7 +295,8 @@ def load_hyundai(rows):
             amt = -amt
         card = clean(_g(r, c_card))
         memo = (f"카드 {card[-4:]}" if card else "") + (f" / 할부 {clean(_g(r, c_inst))}" if clean(_g(r, c_inst)) else "")
-        out.append(txn("현대카드", dt, _g(r, c_m), amt if amt > 0 else 0, -amt if amt < 0 else 0, st, "", memo.strip(" /")))
+        out.append(txn("현대카드", dt, _g(r, c_m), amt if amt > 0 else 0, -amt if amt < 0 else 0, st,
+                       clean(_g(r, c_biz)), memo.strip(" /")))
     return out
 
 
@@ -308,6 +310,7 @@ DESC_COLS = ("기재내용", "거래내용", "가맹점명", "가맹점", "이�
 KIND_COLS = ("거래구분", "구분", "거래종류", "적요", "상태", "승인구분")
 BAL_COLS = ("거래후잔액", "잔액", "거래후잔고", "잔고")
 MEMO_COLS = ("메모", "비고", "받는분통장표시", "통장표시")
+BIZ_COLS = ("가맹점업종", "업종명", "업종")  # 카드 파일의 가맹점 업종 → '기관' 칸에 넣음(추천에 씀)
 
 
 def load_generic(rows, src="기타"):
@@ -329,6 +332,7 @@ def load_generic(rows, src="기타"):
     c_desc = col(cells, *DESC_COLS)
     c_kind = next((j for j in [col(cells, k) for k in KIND_COLS] if j is not None and j != c_desc), None)
     c_bal, c_memo = col(cells, *BAL_COLS), col(cells, *MEMO_COLS)
+    c_biz = col(cells, *BIZ_COLS)
     if c_memo == c_desc:
         c_memo = None
     is_card = any("가맹점" in c or "이용일" in c or "승인" in c for c in cells) and c_bal is None
@@ -358,7 +362,7 @@ def load_generic(rows, src="기타"):
                     o, i_ = (-a, 0) if a < 0 else (0, a)
         if not o and not i_:
             continue
-        out.append(txn(src, dt, _g(r, c_desc), o, i_, kind, "", _g(r, c_memo),
+        out.append(txn(src, dt, _g(r, c_desc), o, i_, kind, clean(_g(r, c_biz)) if c_biz is not None else "", _g(r, c_memo),
                        num(_g(r, c_bal)) if c_bal is not None else None))
     return out
 

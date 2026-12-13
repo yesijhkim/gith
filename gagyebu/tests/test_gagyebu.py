@@ -611,7 +611,7 @@ def test_save_blocked_reason_and_recovery(env, monkeypatch):
     st = S.Store()
     r = st.import_file(FILES[0], read(env, FILES[0]))
     assert not r["saved"] and r["busy"] and not r["locked"]
-    assert "다른 프로그램" in r["reason"] and "엑셀에서 열려" not in r["reason"], "엑셀 탓으로 잘못 알리지 않음"
+    assert "윈도우가 막음" in r["reason"] and "엑셀에서 열려" not in r["reason"], "엑셀 탓으로 잘못 알리지 않음"
     assert os.path.exists(st.pending_path()), "데이터는 대기중.json 에 보관"
     blk["on"] = False
     S.retry  # noqa
@@ -656,9 +656,11 @@ def test_login_off_for_testing(server, env, monkeypatch):
     code, body, _ = req(base + "/api/settings", {"login_enabled": True}, {"X-App": "1"})
     assert "PC에서만" in json.loads(body)["error"] and not auth.login_enabled()
     # 접속 주소 제한은 로그인을 꺼도 그대로
+    real_allowed = auth.ip_allowed
     monkeypatch.setattr(auth, "ip_allowed", lambda ip, s=None: False)
     assert req(base + "/api/overview")[0] == 403
-    monkeypatch.undo()
+    monkeypatch.setattr(auth, "ip_allowed", real_allowed)
+    monkeypatch.setattr(auth, "is_local", lambda ip: True)
     # 이 PC에서 켜면 → 설정 전이면 처음 설정 화면
     code, body, _ = req(base + "/api/settings", {"login_enabled": True}, {"X-App": "1"})
     j = json.loads(body)
@@ -680,3 +682,248 @@ def test_login_survives_restart(env):
     auth._sessions.clear()
     auth._sessions_loaded[0] = None
     assert auth.check(auth.cookie(tok).split(";")[0]) is None
+
+
+def test_folder_totally_blocked_like_company_pc(env, monkeypatch):
+    """회사 PC 상황 재현: 일계표 폴더에 새 파일 만들기가 모두 '오류 13(접근 거부)'.
+    → 데이터는 대기중.json, 엑셀은 이 PC에 보관, 저장 시험이 원인을 알려 줌, 풀리면 자동 저장"""
+    monkeypatch.setattr(S.time, "sleep", lambda s: None)
+    out = str(env["out"])
+    blocked = {"on": True}
+    real_open, real_replace = open, os.replace
+
+    def deny(p):
+        return blocked["on"] and str(p).startswith(out)
+
+    def fake_open(f, mode="r", *a, **k):
+        if deny(f) and any(c in mode for c in "wax+"):
+            raise PermissionError(13, "Permission denied")
+        return real_open(f, mode, *a, **k)
+
+    def fake_replace(a, b):
+        if deny(b):
+            raise PermissionError(13, "Permission denied")
+        return real_replace(a, b)
+    monkeypatch.setattr("builtins.open", fake_open)
+    monkeypatch.setattr(S.os, "replace", fake_replace)
+    real_save = openpyxl.Workbook.save
+    monkeypatch.setattr(openpyxl.Workbook, "save", lambda self, f: (_ for _ in ()).throw(PermissionError(13, "x"))
+                        if isinstance(f, str) and deny(f) else real_save(self, f))
+    st = load_all(env)
+    r = st.add_manual(datetime(2026, 3, 3, 12), "시장 현금", 5000, "출금")
+    assert not r["saved"] and "오류 13" in r["reason"] and "이 PC에 보관" in r["reason"]
+    local = os.path.join(st.local_dir(), "개인월간표_2026.xlsx")
+    wb = openpyxl.load_workbook(local)
+    assert wb["거래원장"].max_row > 100, "이 PC 보관 엑셀로 볼 수 있음"
+    res = S.diagnose_folder(out)
+    assert res and not any(ok for _, ok, _ in res[:4])
+    assert "전혀 만들 수 없습니다" in S.folder_verdict(res)
+    # 보안 프로그램에서 허용하면 → 다음 자동 재시도 때 저장, 보관본 정리
+    blocked["on"] = False
+    r = S.Store().flush()
+    assert r["saved"] and not os.path.exists(st.local_dir())
+    wb = openpyxl.load_workbook(os.path.join(out, "개인월간표_2026.xlsx"))
+    assert any(row[5] == "시장 현금" for row in wb["거래원장"].iter_rows(values_only=True))
+    assert not [n for n in os.listdir(out) if "저장중" in n or "쓰기시험" in n]
+
+
+def test_diagnose_folder_verdicts():
+    ok = [(n, True, "") for n, _, _ in S.FOLDER_TESTS]
+    assert "문제가 없습니다" in S.folder_verdict(ok)
+    drm = [(n, "엑셀" not in n and "이름" not in n, "오류 5") for n, _, _ in S.FOLDER_TESTS]
+    assert "문서보안" in S.folder_verdict(drm)
+    dot = [(n, "점(.)" not in n, "오류 13") for n, _, _ in S.FOLDER_TESTS]
+    assert "NAS" in S.folder_verdict(dot)
+
+
+def _csv(txns):
+    lines = ["거래일시,기재내용,찾으신금액,맡기신금액"]
+    for t in txns:
+        lines.append(f"{t['일시']:%Y-%m-%d %H:%M},{t['내용']},{t['출금']},{t['입금']}")
+    return ("\n".join(lines)).encode("utf-8-sig")
+
+
+def test_dedupe_monthly_yearly_and_other_format(env):
+    """매달 넣든 1년치를 넣든, 파일 형식(xls·csv·html)이 달라도 같은 거래는 한 번만"""
+    _, woori = P.parse_file(read(env, FILES[0]), FILES[0])
+    st = S.Store()
+    jan = [t for t in woori if t["일시"].month == 1]
+    feb = [t for t in woori if t["일시"].month == 2]
+    r1 = st.import_file("우리은행_1월.csv", _csv(jan))
+    r2 = st.import_file("우리은행_2월.csv", _csv(feb))
+    assert r1["new"] == len(jan) and r2["new"] == len(feb)
+    # 1년치 원본 xls (시간·띄어쓰기가 조금 달라도) → 1·2월은 건너뛰고 나머지만
+    r3 = st.import_file(FILES[0], read(env, FILES[0]))
+    assert r3["new"] == len(woori) - len(jan) - len(feb)
+    # 같은 1년치를 다른 형식(띄어쓰기 바꾼 csv, 시간 다름)으로 또 넣기 → 0건
+    alt = [dict(t, 내용=" ".join(t["내용"]) if len(t["내용"]) < 6 else t["내용"].replace(" ", ""),
+                일시=t["일시"].replace(hour=0, minute=0)) for t in woori]
+    r4 = st.import_file("우리은행_1년치_다시받음.csv", _csv(alt))
+    assert r4["new"] == 0
+    assert len([t for t in st.state()["txns"] if t["출처"] == "우리은행"]) == len(woori)
+
+
+def test_dedupe_keeps_real_repeats(env):
+    """같은 날 같은 가게에서 같은 금액을 두 번 쓴 것은 두 건 그대로"""
+    st = S.Store()
+    two = [dict(일시=datetime(2026, 3, 5, 12, 0), 내용="김밥나라", 출금=4500, 입금=0)] * 2
+    assert st.import_file("우리은행_3월.csv", _csv(two))["new"] == 2
+    assert st.import_file("우리은행_3월_다시.csv", _csv(two))["new"] == 0
+    three = two + [dict(일시=datetime(2026, 3, 5, 18, 0), 내용="김밥나라", 출금=4500, 입금=0)]
+    assert st.import_file("우리은행_3월_전체.csv", _csv(three))["new"] == 1
+
+
+def test_card_double_counting_check(env):
+    """현대카드 사용 건 + 카카오에서 낸 현대카드 대금: 이중 계산 없음. 카드대금이 다른 계정으로 잡히면 '의심'으로 알림"""
+    st = load_all(env).state()
+    dc = A.double_check(st["txns"], st["matches"])
+    hy = [c for c in dc["cards"] if c["회사"] == "현대"][0]
+    assert hy["정상"] and hy["대금합계"] == hy["맞춤"] + hy["내역없음"] and hy["지출에든대금"] == hy["내역없음"]
+    assert not dc["suspects"]
+    # 카드 사용 합계는 카드 파일의 사용 건으로 한 번만 지출에 들어감
+    card_spend = sum(A.spend_amount(t) for t in st["txns"] if MT.is_card_file_txn(t))
+    assert card_spend == hy["사용합계"] > 0
+    # 카드대금 한 줄이 '지출'로 잘못 잡히면 → 의심 목록 + 새는 돈 점검
+    pay = next(t for t in st["txns"] if t["구분"] == C.GU_CARDPAY and t["출금"] > 0 and "현대" in t["내용"])
+    pay["구분"] = C.GU_SPEND
+    dc2 = A.double_check(st["txns"], st["matches"])
+    assert [t["ID"] for t in dc2["suspects"]] == [pay["ID"]]
+    assert any(x["종류"].startswith("카드대금 의심") for x in A.double_leaks(st["txns"], st["matches"]))
+
+
+# ───────────────────────── '이것 아닌가요?' 추천 ─────────────────────────
+import suggest as SG  # noqa: E402
+
+
+def _card(name, amt=12000, day=5, hour=12, biz=""):
+    return dict(출처="현대카드", 일시=datetime(2026, 3, day, hour, 10), 내용=name, 거래구분="승인", 기관=biz, 메모="",
+                출금=amt, 입금=0, 잔액=None, ID=f"T{name}{day}{hour}", 월="2026-03")
+
+
+def _classified(ts, dic=None):
+    for t in ts:
+        t.setdefault("지정구분", "")
+    return C.classify(ts, dic if dic is not None else C.default_dictionary(), {})
+
+
+def test_core_name_strips_branch():
+    assert SG.core_name("부산어묵 해운대점") == "부산어묵"
+    assert SG.core_name("삼성전자(주)") == "삼성전자"
+    assert SG.core_name("롯데리아 2호점") == "롯데리아"
+    assert SG.core_name("GS25") == "GS25" and SG.core_name("현대백화점 본점") == "현대백화점"
+
+
+def test_suggest_from_history_name_and_shape():
+    dic = C.default_dictionary()
+    # 예전에 '해운대국밥 본점'을 외식으로 정함(계정사전 정확 항목) → 다른 지점도 외식 추천
+    dic.insert(0, dict(키워드="해운대할매집 본점", 일치="정확", 출처="카드", 방향="전체", 구분="지출", 계정="외식", 등록방법="화면에서 지정"))
+    old = _card("해운대할매집 본점", day=1)
+    new = _card("해운대할매집 서면점", day=6)
+    fish = _card("부산어묵 해운대점", 3000, day=7, hour=16)
+    sam = _card("삼성전자(주)", 890000, day=8)
+    person = dict(_card("홍길순", 50000, day=9), 출처="우리은행", 거래구분="타행이체")
+    ts = _classified([old, new, fish, sam, person], dic)
+    assert old["계정"] == "외식" and new["구분"] == "확인필요"
+    sg = SG.Suggester(ts, dic)
+    top = sg.suggest(new)[0]
+    assert top["계정"] == "외식" and "같은 곳" in top["이유"]
+    # 이름 앞부분이 같은 가게(다른 지점 표기)도 찾음
+    other = _classified([_card("해운대할매집서면", day=10)], dic)[0]
+    assert sg.suggest(other)[0]["계정"] == "외식" and "다른 지점" in sg.suggest(other)[0]["이유"]
+    assert sg.suggest(fish)[0]["계정"] == "베이커리·간식"
+    assert sg.suggest(sam)[0]["계정"] == "가전·디지털"
+    ps = sg.suggest(person)
+    assert ps[0]["계정"] == "타인송금" and len(ps) == 3
+    # 같은 이름을 예전에 정했으면 그게 1순위 (95/90점)
+    dic.insert(0, dict(키워드="부산어묵 해운대점", 일치="정확", 출처="카드", 방향="전체", 구분="지출", 계정="외식", 등록방법="화면에서 지정"))
+    assert SG.Suggester(ts, dic).suggest(dict(fish, 내용="부산어묵 해운대점"))[0]["계정"] == "외식"
+
+
+def test_card_industry_column_and_refill(env):
+    """카드 파일에 업종 칸이 있으면 그것으로 계정을 추정. 예전에 넣은 같은 파일을 다시 넣으면 업종만 채움"""
+    rows = [(datetime(2026, 3, 3), "모르는가게123", 15000, "정상"), (datetime(2026, 3, 4), "수상한상호", 4500, "정상")]
+    plain = M.hyundai_xlsx(rows)
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["이용일", "카드번호", "가맹점명", "이용금액", "가맹점업종", "상태"])
+    ws.append(["2026.03.03", "1234-****-****-5678", "모르는가게123", 15000, "일반한식", "정상"])
+    ws.append(["2026.03.04", "1234-****-****-5678", "수상한상호", 4500, "커피전문점", "정상"])
+    import io
+    buf = io.BytesIO()
+    wb.save(buf)
+    with_biz = buf.getvalue()
+    _, tx = P.parse_file(with_biz, "현대카드_업종.xlsx")
+    assert [t["기관"] for t in tx] == ["일반한식", "커피전문점"]
+    st = S.Store()
+    st.import_file("현대카드_3월.xlsx", plain)
+    t = find(st, "모르는가게")[0]
+    assert t["구분"] == "확인필요"
+    r = st.import_file("현대카드_3월_업종.xlsx", with_biz)
+    assert r["new"] == 0 and r["filled"] == 2
+    t = find(st, "모르는가게")[0]
+    assert t["계정"] == "외식" and "업종" in t["추정"]
+    assert find(st, "수상한상호")[0]["계정"] == "카페"
+
+
+def test_leaks_grouped_by_merchant():
+    ts = _classified([_card("알수없는상점가", day=d) for d in (3, 10, 17)] + [_card("다른이상한곳", day=4)])
+    items = [x for x in A.leaks(ts) if x["종류"] == "모르는 결제"]
+    assert len(items) == 2
+    g = next(x for x in items if x["제목"] == "알수없는상점가")
+    assert len(g["ids"]) == 3 and g["금액"] == 36000
+
+
+def test_web_lookup_cache_and_suggest(env):
+    calls = []
+
+    def fake(name, key):
+        calls.append(name)
+        if "없는" in name:
+            return None
+        return dict(분류="음식점 > 간식 > 제과,베이커리", 장소=name + " 본점", 주소="부산", 전화="", 링크="")
+
+    with pytest.raises(ValueError):
+        SG.web_lookup(["가게"], {"kakao_rest_key": ""}, search=fake)
+    r = SG.web_lookup(["달콤가게 서면점", "없는곳"], {"kakao_rest_key": "k"}, search=fake)
+    assert r["찾음"] == 1 and r["못찾음"] == 1
+    r = SG.web_lookup(["달콤가게 해운대점"], {"kakao_rest_key": "k"}, search=fake)
+    assert r["이미"] == 1 and len(calls) == 2, "같은 가게(다른 지점)는 다시 찾지 않음"
+    assert (env["data"] / "장소찾기.json").exists()
+    t = _classified([_card("달콤가게 서면점")])[0]
+    top = SG.Suggester([t]).suggest(t)[0]
+    assert top["계정"] == "베이커리·간식" and "웹 검색" in top["이유"]
+    # 연결 실패(회사 방화벽) → 오류 문구, 멈춤
+    def boom(name, key):
+        raise OSError("연결 거부")
+    r = SG.web_lookup(["새가게"], {"kakao_rest_key": "k"}, search=boom)
+    assert "연결하지 못했습니다" in r["오류"]
+    import urllib.error
+    def bad_key(name, key):
+        raise urllib.error.HTTPError("u", 401, "Unauthorized", {}, None)
+    assert "키를 받아 주지 않습니다" in SG.web_lookup(["새가게2"], {"kakao_rest_key": "k"}, search=bad_key)["오류"]
+
+
+def test_http_leaks_have_suggestions(server, env):
+    SV, base = server
+    config.update(login_enabled=False)
+    for n in FILES:
+        SV.STORE.import_file(n, read(env, n), M.KAKAO_PW if "카카오" in n else None)
+    items = json.loads(req(base + "/api/leaks")[1])["items"]
+    unk = [x for x in items if x["종류"] in SV.SUGGEST_KINDS]
+    assert unk and all("추천" in x for x in unk)
+    assert any(x.get("추천") for x in unk)
+    card = [x for x in unk if x["종류"] == "모르는 결제"]
+    assert all(x["링크"]["네이버"].startswith("https://search.naver.com/") for x in card)
+    st = json.loads(req(base + "/api/settings")[1])
+    assert st["has_kakao_key"] is False and "kakao_rest_key" not in st
+    code, body, _ = req(base + "/api/lookup", {}, {"X-App": "1"})
+    assert "카카오 REST 키" in json.loads(body)["error"]
+    code, body, _ = req(base + "/api/settings", {"kakao_rest_key": "abc"}, {"X-App": "1"})
+    assert json.loads(body)["has_kakao_key"] and config.load()["kakao_rest_key"] == "abc"
+    # 추천 하나를 누르면(같은 이름 모두) → 그 항목이 목록에서 빠짐
+    x = next(x for x in unk if x.get("추천"))
+    g = x["추천"][0]
+    code, body, _ = req(base + "/api/classify", {"ids": x["ids"], "구분": g["구분"], "계정": g["계정"], "scope": "all"}, {"X-App": "1"})
+    assert json.loads(body)["ok"]
+    after = json.loads(req(base + "/api/leaks")[1])["items"]
+    assert not any(y["ids"] == x["ids"] and y["종류"] == x["종류"] for y in after)
