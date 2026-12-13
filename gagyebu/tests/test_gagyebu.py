@@ -3,6 +3,7 @@
 
 실행:  cd gagyebu && python -m pytest tests -q
 """
+import io
 import json
 import os
 import shutil
@@ -1094,3 +1095,45 @@ def test_update_check_uses_fresh_api_first(monkeypatch, tmp_path):
     r = UP.check(fetch)
     assert r["available"] and r["latest"] == "1.2.0" and "api.github.com" in seen[0] and "raw." in seen[1]
     assert UP.check(lambda u, t: b"<html>error</html>")["error"], "이상한 응답은 버전으로 믿지 않음"
+
+
+# ───────────────────────── 카드대금 의심: 체크카드 결제 오판·정한 뒤에도 남음 ─────────────────────────
+def _kakao_xlsx(rows):
+    import openpyxl as _ox
+    wb = _ox.Workbook()
+    ws = wb.active
+    ws.append(["거래일시", "구분", "거래금액", "거래 후 잔액", "거래구분", "내용", "메모"])
+    bal = 1000000
+    for d, kind, name, amt in rows:
+        bal -= amt
+        ws.append([d.strftime("%Y.%m.%d %H:%M:%S"), "출금", -amt, bal, kind, name, ""])
+    b = io.BytesIO()
+    wb.save(b)
+    return b.getvalue()
+
+
+def test_card_suspect_not_check_card_purchase_and_gone_after_decision(env):
+    """'삼성전자(주)'를 카카오뱅크 체크카드로 결제 → 삼성카드 대금으로 오판하면 안 됨.
+    진짜로 의심 항목이 떴더라도 사용자가 계정을 정하면(같은 이름 모두) 목록에서 사라져야 함."""
+    st = S.Store()
+    rows = [(datetime(2025, 12, 11, 9, 0), "체크카드", "삼성전자(주)", 10000),
+            (datetime(2026, 1, 11, 9, 0), "체크카드", "삼성전자(주)", 10000),
+            (datetime(2025, 12, 14, 9, 0), "자동이체", "신한카드", 50000)]
+    st.import_file("카카오뱅크_거래내역.xlsx", _kakao_xlsx(rows))
+    s = st.state()
+    sus = {t["내용"] for t in A.double_check(s["txns"], s["matches"])["suspects"]}
+    assert "삼성전자(주)" not in sus          # 체크카드 결제는 카드 대금이 아님
+    # 카드대금 같은 줄을 사용자가 '지출'로 정하면 → 그 결정을 따르고 더는 묻지 않음
+    sh = [t for t in s["txns"] if t["내용"] == "신한카드"]
+    if sh and sh[0]["구분"] != C.GU_CARDPAY:
+        assert "신한카드" in sus
+    st.set_account([sh[0]["ID"]], C.GU_SPEND, "구독료", "all")
+    s = st.state()
+    assert not [t for t in A.double_check(s["txns"], s["matches"])["suspects"] if t["내용"] == "신한카드"]
+    assert not [x for x in A.double_leaks(s["txns"], s["matches"]) if "신한카드" in x["제목"]]
+    # 삼성전자(주)를 구독료로 정하면 같은 이름 두 건 모두 구독료, 새는 돈 목록에 남지 않음
+    sam = [t for t in s["txns"] if t["내용"] == "삼성전자(주)"]
+    st.set_account([sam[0]["ID"]], C.GU_SPEND, "구독료", "all", memo="삼성 휴대폰보험")
+    s = st.state()
+    assert all(t["계정"] == "구독료" for t in s["txns"] if t["내용"] == "삼성전자(주)")
+    assert not [x for x in s["leaks"] if "삼성전자" in x["제목"] and not x["확인완료"]]

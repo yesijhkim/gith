@@ -265,6 +265,13 @@ def match_leaks(txns, matches):
 
 
 CARD_WORD = re.compile(r"카드|CARD", re.I)
+# 거래구분이 이런 것이면 '카드로 물건을 산 것'(체크카드 결제 등)이지 카드 대금을 낸 것이 아님
+CARD_PURCHASE = re.compile(r"체크|카드결제|카드승인|승인|일시불|할부|해외결제|간편결제")
+
+
+def user_decided(t):
+    """사용자가 화면에서 직접 정한 거래 (이 거래만 지정, 또는 계정사전 '정확' 항목)"""
+    return bool(t.get("지정구분")) or str(t.get("근거", "")).startswith(("직접 지정", "계정사전(정확)"))
 
 
 def double_check(txns, matches):
@@ -290,7 +297,12 @@ def double_check(txns, matches):
     for t in txns:
         if t["출금"] <= 0 or t["구분"] in (GU_CARDPAY,) or is_card_file_txn(t) or t.get("거래구분") == "페이사용":
             continue
-        text = f"{t['내용']} {t.get('메모', '')} {t.get('거래구분', '')}"
+        if user_decided(t):        # 사용자가 이미 정한 것은 다시 묻지 않음
+            continue
+        kind = t.get("거래구분", "") or ""
+        if CARD_PURCHASE.search(kind):   # 예: 카카오뱅크 '체크카드'로 삼성전자(주)에서 결제 → 삼성카드 대금 아님
+            continue
+        text = f"{t['내용']} {t.get('메모', '')} {kind}"
         if CARD_WORD.search(text) and card_company(text) and t["구분"] in (GU_SPEND, GU_CHECK):
             sus.append(t)
     return dict(cards=out, suspects=sus)
