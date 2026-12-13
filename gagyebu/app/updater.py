@@ -23,7 +23,8 @@ import config
 REPO = "yesijhkim/gith"
 BRANCH = "claude/epic-archimedes-rlwmdg"
 SUB = "gagyebu"
-VERSION_URL = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/{SUB}/VERSION"
+VERSION_URL = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/{SUB}/VERSION"   # 5분 캐시
+API_URL = f"https://api.github.com/repos/{REPO}/contents/{SUB}/VERSION?ref={BRANCH}"  # 캐시 없음(시간당 60번)
 ZIP_URL = f"https://codeload.github.com/{REPO}/zip/refs/heads/{BRANCH}"
 KEEP_BACKUPS = 3
 
@@ -33,7 +34,10 @@ def vtuple(v):
 
 
 def _get(url, timeout):
-    req = urllib.request.Request(url, headers={"User-Agent": "gagyebu-updater", "Cache-Control": "no-cache"})
+    h = {"User-Agent": "gagyebu-updater", "Cache-Control": "no-cache"}
+    if url.startswith("https://api.github.com/"):
+        h["Accept"] = "application/vnd.github.raw"
+    req = urllib.request.Request(url, headers=h)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
 
@@ -41,7 +45,12 @@ def _get(url, timeout):
 def check(fetch=_get):
     cur = config.version()
     try:
-        latest = fetch(VERSION_URL, 8).decode("utf-8").strip()
+        try:
+            latest = fetch(API_URL, 8).decode("utf-8").strip()   # 방금 올린 버전도 바로 보임
+        except Exception:
+            latest = fetch(VERSION_URL, 8).decode("utf-8").strip()
+        if not re.fullmatch(r"\d+(\.\d+)*", latest):
+            raise ValueError(f"버전 글자가 이상합니다: {latest[:30]}")
     except Exception as e:
         return dict(current=cur, latest="", available=False,
                     error=f"새 버전을 확인하지 못했습니다(인터넷·회사 방화벽): {e} — 설치 zip 파일을 아래에 넣어 업데이트할 수 있습니다")

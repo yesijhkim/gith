@@ -1079,3 +1079,18 @@ def test_http_update_endpoints(server, env, monkeypatch):
     monkeypatch.setattr(auth, "is_local", lambda ip: False)
     code, body, _ = req(base + "/api/update/apply", {}, {"X-App": "1"})
     assert code == 403
+
+
+def test_update_check_uses_fresh_api_first(monkeypatch, tmp_path):
+    """방금 올린 버전도 바로 보이게 캐시 없는 API 먼저, 안 되면 raw 주소"""
+    _fake_root(tmp_path, monkeypatch)
+    seen = []
+
+    def fetch(u, t):
+        seen.append(u)
+        if "api.github.com" in u:
+            raise OSError("시간당 횟수 초과")
+        return b"1.2.0"
+    r = UP.check(fetch)
+    assert r["available"] and r["latest"] == "1.2.0" and "api.github.com" in seen[0] and "raw." in seen[1]
+    assert UP.check(lambda u, t: b"<html>error</html>")["error"], "이상한 응답은 버전으로 믿지 않음"

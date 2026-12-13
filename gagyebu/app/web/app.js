@@ -510,7 +510,7 @@ async function loadSettings() {
   const urls = (s.urls || []).map((u) => `<b>${esc(u)}</b>`).join(" 또는 ") || "(이 PC 주소를 찾지 못했습니다)";
   $("sIpInfo").innerHTML = s.login_enabled
     ? `휴대폰·다른 PC에서 접속할 주소: ${urls}<br>이 PC에서: ${esc(s.local_url || "")}<br>지금 허용: ${(s.ip_rules || []).map(esc).join(" · ") || "이 PC만"}<br>지금 이 기기 주소: <b>${esc(s.your_ip)}</b>`
-    : `<b class="neg">시험 기간(로그인 꺼짐): 이 PC에서만 열립니다.</b> 다른 PC·휴대폰은 연결 자체가 안 됩니다.<br>주소: <b>${esc(s.local_url || "")}</b> (= http://localhost:${esc(String(s.port || 8785))}/)<br>로그인을 켜면 위 허용 주소의 기기(휴대폰 등)에서도 열립니다.`;
+    : `<b class="neg">시험 기간(로그인 꺼짐): 이 PC에서만 열립니다.</b> 다른 PC·휴대폰은 연결 자체가 안 됩니다.<br>주소: <b>${esc(s.local_url || "")}</b> (= http://localhost:${esc(location.port || "8785")}/)<br>로그인을 켜면 위 허용 주소의 기기(휴대폰 등)에서도 열립니다.`;
   const on = !!s.login_enabled;
   $("loginInfo").innerHTML = on
     ? "지금: <b>로그인 켜짐</b> — 비밀번호와 OTP를 넣어야 들어옵니다. 한 번 로그인하면 " + (s.session_hours || 12) + "시간 동안 유지됩니다(다시 설치·재부팅해도)."
