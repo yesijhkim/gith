@@ -29,6 +29,7 @@ import parsers as P  # noqa: E402
 import store as S  # noqa: E402
 import suggest as SG  # noqa: E402
 import winprobe as WP  # noqa: E402
+import updater as UP  # noqa: E402
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 MAX_BODY = 40 * 1024 * 1024
@@ -124,6 +125,7 @@ def overview(month=None, year=None):
 
 
 CAUSE = dict(result=None, running=False)
+SERVER = [None]   # 지금 돌고 있는 서버 (다시 켤 때 닫음)
 _cause_lock = threading.Lock()
 
 
@@ -332,6 +334,8 @@ class Handler(BaseHTTPRequestHandler):
                 s["urls"] = [f"http://{ip}:{port}/" for ip in auth.local_ipv4s()]
                 s["local_url"] = f"http://127.0.0.1:{port}/"
                 return self._json(s)
+            if path == "/api/update/check":
+                return self._json(UP.check())
             if path == "/api/backups":
                 return self._json(dict(backups=STORE.backups()))
             if path == "/api/download":
@@ -421,6 +425,21 @@ class Handler(BaseHTTPRequestHandler):
                 self._keep_original(name, body, r)
                 log.info("가져오기 %s: %s", name, {k: v for k, v in r.items() if k != "locked"})
                 return self._json(dict(ok=True, **r))
+            if path in ("/api/update/apply", "/api/update/upload"):
+                if not auth.is_local(self.ip):
+                    return self._json({"error": "업데이트는 가계부가 설치된 PC에서만 할 수 있습니다"}, 403)
+                try:
+                    r = UP.update_from_github() if path == "/api/update/apply" else UP.apply_zip(body)
+                except ValueError as e:
+                    return self._json({"error": str(e)}, 400)
+                except Exception as e:
+                    log.error("업데이트 실패: %s\n%s", e, traceback.format_exc())
+                    return self._json({"error": f"업데이트하지 못했습니다(지금 버전 그대로): {e}"}, 500)
+                log.info("업데이트 %s → %s, 다시 켭니다", r["old"], r["new"])
+                self._json(dict(ok=True, restart=SERVER[0] is not None, **r))
+                if SERVER[0] is not None:
+                    UP.restart_soon(SERVER[0])
+                return
             d = json.loads(body or b"{}")
             if path == "/api/classify":
                 r = STORE.set_account(d.get("ids") or [], d.get("구분"), (d.get("계정") or "").strip(), d.get("scope", "all"), d.get("memo"))
@@ -473,8 +492,12 @@ class Handler(BaseHTTPRequestHandler):
                 if set(d) <= {"kakao_rest_key"}:
                     return self._json({"ok": True, "has_kakao_key": bool(d.get("kakao_rest_key"))})
                 if set(d) <= {"login_enabled"}:
-                    log.info("로그인 %s (%s)", "켬" if d.get("login_enabled") else "끔", self.ip)
-                    return self._json({"ok": True, "login": auth.login_enabled(), "setup": auth.is_setup()})
+                    log.info("로그인 %s (%s) — 연결 범위를 바꾸려고 다시 켭니다", "켬" if d.get("login_enabled") else "끔", self.ip)
+                    restart = SERVER[0] is not None and not os.environ.get("GAGYEBU_BIND")
+                    self._json({"ok": True, "login": auth.login_enabled(), "setup": auth.is_setup(), "restart": restart})
+                    if restart:
+                        UP.restart_soon(SERVER[0])
+                    return
                 r = STORE.rebuild() if config.output_dir() else dict(saved=False, reason="저장 폴더를 정해 주세요")
                 return self._json(dict(ok=True, **r))
             if path == "/api/password":
@@ -656,7 +679,8 @@ def pick_folder():
 BLOCKED = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>접속 불가</title><body style="font:16px system-ui,'Malgun Gothic';padding:32px;max-width:520px;margin:auto">
 <h2>허용되지 않은 주소입니다</h2><p>이 기기의 주소(__IP__)는 개인 가계부에 접속할 수 없습니다.</p>
-<p>회사 와이파이(허용된 주소)에 연결된 기기에서 접속하거나, 가계부가 설치된 PC의 [설정 → 접속 허용 주소]에 이 주소를 추가하세요.</p></body>"""
+<p>지금이 시험 기간(로그인 꺼짐)이면 가계부를 설치한 PC에서만 열립니다. 로그인을 켠 뒤에는 허용된 주소의 기기에서 열 수 있습니다
+(가계부 PC의 [설정 → 접속 허용 주소]).</p></body>"""
 NOT_SETUP = """<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>설정 전</title><body style="font:16px system-ui,'Malgun Gothic';padding:32px;max-width:520px;margin:auto">
 <h2>아직 처음 설정을 하지 않았습니다</h2><p>보안을 위해 처음 설정(비밀번호·OTP 등록)은 가계부를 설치한 PC에서만 할 수 있습니다.
@@ -692,6 +716,13 @@ def main():
     s = config.load()
     port = int(os.environ.get("GAGYEBU_PORT") or s.get("port") or 8785)
     bind = os.environ.get("GAGYEBU_BIND") or s.get("bind") or "0.0.0.0"
+    if not s.get("login_enabled") and not os.environ.get("GAGYEBU_BIND"):
+        bind = "127.0.0.1"   # 시험 기간: 다른 PC·휴대폰은 연결 자체가 안 되게 이 PC 안쪽 주소로만 엶
+    if "--restart" in sys.argv:   # 업데이트·로그인 켜기 뒤 다시 켜짐: 이전 프로그램이 끝날 때까지 기다림
+        for _ in range(60):
+            if not already_running(port):
+                break
+            threading.Event().wait(0.5)
     url = f"http://127.0.0.1:{port}/"
     try:
         if already_running(port):
@@ -703,11 +734,15 @@ def main():
             webbrowser.open(url)
         return
     srv.daemon_threads = True
+    SERVER[0] = srv
     print(f"개인 가계부 {config.version()} 실행 중")
-    print(f"  이 PC에서:      {url}")
-    for ip in auth.local_ipv4s():
-        print(f"  휴대폰(같은 와이파이): http://{ip}:{port}/")
-    print("  허용 주소:", ", ".join(d for d, _ in auth.expand_rules(s.get("allowed_ips"))) or "(이 PC만)")
+    print(f"  이 PC에서:      {url}   (= http://localhost:{port}/)")
+    if bind == "127.0.0.1":
+        print("  시험 기간(로그인 꺼짐): 이 PC에서만 열립니다. 다른 PC·휴대폰은 연결되지 않습니다.")
+    else:
+        for ip in auth.local_ipv4s():
+            print(f"  휴대폰(같은 와이파이): http://{ip}:{port}/")
+        print("  허용 주소:", ", ".join(d for d, _ in auth.expand_rules(s.get("allowed_ips"))) or "(이 PC만)")
     print("이 창을 닫으면 가계부가 꺼집니다.")
     log.info("서버 시작 %s:%s", bind, port)
     # 저장 대기 중인 것이 있으면 주기적으로 다시 저장 시도

@@ -390,11 +390,11 @@ def test_totp_rfc6238():
 
 def test_ip_rules(monkeypatch):
     monkeypatch.setattr(auth, "local_ipv4s", lambda: ["192.168.0.15"])
-    s = {"allowed_ips": ["127.0.0.1", "auto"]}
+    s = {"allowed_ips": ["127.0.0.1", "auto"], "login_enabled": True}
     ok = lambda ip: auth.ip_allowed(ip, s)  # noqa: E731
     assert ok("127.0.0.1") and ok("192.168.0.15") and ok("192.168.0.100") and ok("192.168.0.199")
     assert not ok("192.168.0.99") and not ok("192.168.0.200") and not ok("192.168.1.150") and not ok("8.8.8.8")
-    s = {"allowed_ips": ["10.1.2.100-199", "10.0.0.0/30"]}
+    s = {"allowed_ips": ["10.1.2.100-199", "10.0.0.0/30"], "login_enabled": True}
     assert ok("10.1.2.150") and not ok("10.1.2.20") and ok("10.0.0.2") and not ok("10.0.0.9")
     assert ok("127.0.0.1"), "이 PC 자신은 항상 허용"
 
@@ -989,3 +989,93 @@ def test_cause_full_run_writes_report(tmp_path, monkeypatch):
     text = open(r["파일"], encoding="utf-8-sig").read()
     assert "【원인】" in text and "저장 못함 오류 13" in text and "cmd.exe" in text
     assert not [n for n in os.listdir(f) if n.startswith("가계부_원인시험")], "시험 파일은 지움"
+
+
+# ───────────────────────── 시험 기간 = 이 PC에서만 / 화면에서 업데이트 ─────────────────────────
+import updater as UP  # noqa: E402
+
+
+def test_login_off_only_this_pc(env):
+    """로그인을 끈 시험 기간에는 같은 망 기기도 막고 이 PC(127.0.0.1)만. 로그인을 켜면 허용 주소 통과"""
+    config.update(login_enabled=False, allowed_ips=["127.0.0.1", "10.0.0.0/24"])
+    assert auth.ip_allowed("127.0.0.1") and auth.ip_allowed("::1")
+    assert not auth.ip_allowed("10.0.0.150"), "비밀번호 없이 열리는 동안 다른 기기는 안 됨"
+    config.update(login_enabled=True)
+    assert auth.ip_allowed("10.0.0.150") and not auth.ip_allowed("10.0.1.5")
+
+
+def _zip(files):
+    import io
+    import zipfile
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for n, c in files.items():
+            z.writestr(n, c)
+    return buf.getvalue()
+
+
+def _app_files(pre, ver, extra=None):
+    f = {pre + "VERSION": ver + "\n", pre + "app/server.py": "print('new')\n", pre + "app/store.py": "X = 1\n",
+         pre + "app/web/index.html": "<p>new</p>", pre + "app/web/app.js": "// new\n", pre + "tests/app/server.py": "x"}
+    f.update(extra or {})
+    return f
+
+
+def _fake_root(tmp_path, monkeypatch):
+    root = tmp_path / "Gagyebu"
+    (root / "app" / "web").mkdir(parents=True)
+    (root / "app" / "server.py").write_text("print('old')\n")
+    (root / "app" / "old_only.py").write_text("x = 1\n")
+    (root / "data").mkdir()
+    (root / "data" / "settings.json").write_text('{"secret": 1}')
+    (root / "VERSION").write_text("1.1.7\n")
+    monkeypatch.setattr(config, "VERSION_FILE", str(root / "VERSION"))
+    return root
+
+
+def test_update_from_repo_zip_and_installer_zip(tmp_path, monkeypatch):
+    root = _fake_root(tmp_path, monkeypatch)
+    r = UP.apply_zip(_zip(_app_files("gith-claude-epic/gagyebu/", "1.1.8")), str(root))
+    assert r == {"old": "1.1.7", "new": "1.1.8"}
+    assert (root / "app" / "server.py").read_text() == "print('new')\n" and (root / "VERSION").read_text().strip() == "1.1.8"
+    assert not (root / "app" / "old_only.py").exists(), "예전 파일은 남기지 않음"
+    assert (root / "data" / "settings.json").read_text() == '{"secret": 1}', "데이터·설정은 그대로"
+    assert (root / "_업데이트전" / "app_1.1.7" / "server.py").read_text() == "print('old')\n", "바꾸기 전 것 보관"
+    # 설치 zip (인터넷이 막힌 PC에서 화면에 넣는 경우)
+    r = UP.apply_zip(_zip(_app_files("개인가계부_설치_v1.1.9/program/", "1.1.9")), str(root))
+    assert r["new"] == "1.1.9" and (root / "VERSION").read_text().strip() == "1.1.9"
+
+
+def test_update_rejects_broken_or_wrong_zip(tmp_path, monkeypatch):
+    root = _fake_root(tmp_path, monkeypatch)
+    with pytest.raises(ValueError, match="오류가 있어"):
+        UP.apply_zip(_zip(_app_files("r/gagyebu/", "1.2.0", {"r/gagyebu/app/store.py": "def broken(:\n"})), str(root))
+    with pytest.raises(ValueError, match="zip 파일이 아닙니다"):
+        UP.apply_zip(b"hello", str(root))
+    with pytest.raises(ValueError, match="업데이트 파일이 아닙니다"):
+        UP.apply_zip(_zip({"a/readme.txt": "x"}), str(root))
+    assert (root / "app" / "server.py").read_text() == "print('old')\n" and (root / "VERSION").read_text().strip() == "1.1.7", "실패하면 그대로"
+
+
+def test_update_check(monkeypatch, tmp_path):
+    _fake_root(tmp_path, monkeypatch)
+    assert UP.check(lambda u, t: b"1.1.10\n")["available"], "1.1.10 > 1.1.7 (숫자로 비교)"
+    assert not UP.check(lambda u, t: b"1.1.7")["available"]
+    def down(u, t):
+        raise OSError("연결 안 됨")
+    r = UP.check(down)
+    assert not r["available"] and "zip 파일" in r["error"]
+
+
+def test_http_update_endpoints(server, env, monkeypatch):
+    SV, base = server
+    config.update(login_enabled=False)
+    monkeypatch.setattr(UP, "_get", lambda u, t: b"9.9.9")
+    monkeypatch.setattr(UP, "check", lambda fetch=None: dict(current="1.1.8", latest="9.9.9", available=True, error=""))
+    j = json.loads(req(base + "/api/update/check")[1])
+    assert j["available"] and j["latest"] == "9.9.9"
+    code, body, _ = req(base + "/api/update/upload", b"not a zip", {"X-App": "1", "Content-Type": "application/octet-stream"})
+    assert code == 400 and "zip" in json.loads(body)["error"]
+    monkeypatch.setattr(auth, "is_local", lambda ip: False)
+    code, body, _ = req(base + "/api/update/apply", {}, {"X-App": "1"})
+    assert code == 403

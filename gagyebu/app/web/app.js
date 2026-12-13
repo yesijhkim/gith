@@ -508,7 +508,9 @@ async function loadSettings() {
   $("sStock").value = (s.stock_keywords || []).join(", "); $("sOwn").value = (s.own_account_keywords || []).join(", "); $("sBudget").value = s.monthly_budget || 0;
   $("sIps").value = (s.allowed_ips || []).join("\n");
   const urls = (s.urls || []).map((u) => `<b>${esc(u)}</b>`).join(" 또는 ") || "(이 PC 주소를 찾지 못했습니다)";
-  $("sIpInfo").innerHTML = `휴대폰·다른 PC에서 접속할 주소: ${urls}<br>이 PC에서: ${esc(s.local_url || "")}<br>지금 허용: ${(s.ip_rules || []).map(esc).join(" · ") || "이 PC만"}<br>지금 이 기기 주소: <b>${esc(s.your_ip)}</b>`;
+  $("sIpInfo").innerHTML = s.login_enabled
+    ? `휴대폰·다른 PC에서 접속할 주소: ${urls}<br>이 PC에서: ${esc(s.local_url || "")}<br>지금 허용: ${(s.ip_rules || []).map(esc).join(" · ") || "이 PC만"}<br>지금 이 기기 주소: <b>${esc(s.your_ip)}</b>`
+    : `<b class="neg">시험 기간(로그인 꺼짐): 이 PC에서만 열립니다.</b> 다른 PC·휴대폰은 연결 자체가 안 됩니다.<br>주소: <b>${esc(s.local_url || "")}</b> (= http://localhost:${esc(String(s.port || 8785))}/)<br>로그인을 켜면 위 허용 주소의 기기(휴대폰 등)에서도 열립니다.`;
   const on = !!s.login_enabled;
   $("loginInfo").innerHTML = on
     ? "지금: <b>로그인 켜짐</b> — 비밀번호와 OTP를 넣어야 들어옵니다. 한 번 로그인하면 " + (s.session_hours || 12) + "시간 동안 유지됩니다(다시 설치·재부팅해도)."
@@ -540,6 +542,48 @@ $("sPick").onclick = async () => { const r = await api("/api/pick_folder", {}); 
 $("pGo").onclick = async () => { const r = await api("/api/password", { old: $("pOld").value, new: $("pNew").value, new2: $("pNew2").value, code: $("pCode").value }); $("pMsg").textContent = r.ok ? "바꿨습니다. 다시 로그인하세요." : r.error; if (r.ok) setTimeout(() => location.href = "/login", 1200); };
 $("openExcel").onclick = async () => { const r = await api("/api/open", { what: "excel", year: (ST.month || "").slice(0, 4) }); if (r.error) toast(r.error); };
 $("openFolder").onclick = async () => { const r = await api("/api/open", { what: "folder" }); if (r.error) toast(r.error); };
+/* ───────── 업데이트 (zip 받아 다시 설치하지 않아도 됨) ───────── */
+async function waitRestart(oldVer) {
+  await new Promise((ok) => setTimeout(ok, 2500));
+  for (let i = 0; i < 40; i++) {
+    try {
+      const r = await fetch("/api/meta", { cache: "no-store" });
+      if (r.ok || r.status === 401) { const j = await r.json().catch(() => ({})); if (!oldVer || (j.status && j.status.version !== oldVer)) return true; }
+    } catch (e) { /* 다시 켜지는 중 */ }
+    await new Promise((ok) => setTimeout(ok, 1000));
+  }
+  return false;
+}
+async function checkUpdate(quiet) {
+  const r = await api("/api/update/check");
+  ST.update = r;
+  const box = $("updOut");
+  if (box) box.innerHTML = r.error ? `<span class="neg">${esc(r.error)}</span>`
+    : r.available ? `새 버전 <b>${esc(r.latest)}</b> 이 있습니다 (지금 ${esc(r.current)}). <button class="btn sm primary" id="updGo">지금 업데이트</button>`
+    : `최신 버전입니다 (${esc(r.current)}).`;
+  if ($("updGo")) $("updGo").onclick = () => doUpdate("/api/update/apply");
+  const nb = $("updBanner");
+  if (nb) { nb.classList.toggle("hidden", !r.available); if (r.available) nb.innerHTML = `새 버전 <b>${esc(r.latest)}</b> 이 있습니다. <button class="btn sm primary" id="updGo2">지금 업데이트</button> <span class="muted small">(데이터·설정은 그대로, 다시 설치할 필요 없음)</span>`; }
+  if ($("updGo2")) $("updGo2").onclick = () => doUpdate("/api/update/apply");
+  return r;
+}
+async function doUpdate(url, body) {
+  const old = (ST.update && ST.update.current) || "";
+  if (!confirm("업데이트할까요? 프로그램 코드만 바뀌고 데이터·설정·엑셀은 그대로입니다. 잠깐 꺼졌다 다시 켜집니다.")) return;
+  toast("업데이트하는 중… (받는 데 10~30초)", 30000);
+  const r = await api(url, body || {}, body ? { "Content-Type": "application/octet-stream" } : undefined);
+  if (r.error) { toast(r.error, 10000); return; }
+  toast(`${r.old} → ${r.new} 로 바꿨습니다. 다시 켜는 중…`, 20000);
+  if (r.restart === false) { toast(`${r.old} → ${r.new} 로 바꿨습니다. 가계부를 껐다 켜 주세요.`, 15000); return; }
+  const ok = await waitRestart(old);
+  if (ok) location.reload(); else toast("다시 켜지지 않았습니다. 바탕화면의 '개인 가계부'를 눌러 켜 주세요.", 15000);
+}
+$("updCheck").onclick = () => checkUpdate(false);
+$("updFile").onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  await doUpdate("/api/update/upload", await f.arrayBuffer());
+  e.target.value = "";
+};
 $("sKakaoSave").onclick = async () => {
   const r = await api("/api/settings", { kakao_rest_key: $("sKakao").value.trim() });
   if (r.error) return toast(r.error);
@@ -553,6 +597,7 @@ $("loginToggle").onclick = async () => {
   if (!confirm(msg)) return;
   const r = await api("/api/settings", { login_enabled: !on });
   if (r.error) return toast(r.error);
+  if (r.restart) { toast(r.login ? "로그인을 켰습니다 — 다시 켜는 중…" : "로그인을 껐습니다 — 이 PC에서만 열리게 다시 켜는 중…", 8000); await waitRestart(); location.href = "/"; return; }
   if (r.login) { location.href = "/"; return; }
   toast("로그인을 껐습니다"); loadSettings();
 };
@@ -572,3 +617,4 @@ $("logout").onclick = async () => { await api("/api/logout", {}); location.href 
 /* 시작 */
 window.addEventListener("resize", () => { clearTimeout(ST.rt); ST.rt = setTimeout(drawHome, 150); });
 go((location.hash || "#home").slice(1) || "home");
+setTimeout(() => { const k = "updChecked", now = Date.now(); if (now - (+localStorage.getItem(k) || 0) > 6 * 3600e3) { localStorage.setItem(k, now); checkUpdate(true).catch(() => {}); } }, 3000);

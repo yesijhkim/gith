@@ -95,6 +95,8 @@ def ip_allowed(ip_str, settings=None):
         ip = ip.ipv4_mapped
     if ip.is_loopback:
         return True
+    if not settings.get("login_enabled"):
+        return False   # 시험 기간(로그인 꺼짐): 비밀번호 없이 열리므로 이 PC에서만
     return any(f(ip) for _, f in expand_rules(settings.get("allowed_ips")))
 
 

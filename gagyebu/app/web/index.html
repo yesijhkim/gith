@@ -19,6 +19,7 @@
 </div></header>
 <main>
   <div id="globalBanner"></div>
+  <div id="updBanner" class="banner info hidden"></div>
 
   <!-- 한눈에 -->
   <section id="tab-home">
@@ -172,7 +173,11 @@
           <div class="row"><button class="btn" id="openExcel">이 PC에서 엑셀 열기</button><button class="btn" id="openFolder">폴더 열기</button><button class="btn" id="dlExcel">엑셀 내려받기</button><button class="btn" id="saveTest">저장 시험</button></div>
           <div class="small" id="saveTestOut" style="margin-top:6px;white-space:pre-line"></div>
           <div class="sec-title">백업 (저장할 때마다 자동, 연도별 최근 30개)</div><div id="bkList" class="small"></div></div>
-        <div class="card"><h2>프로그램</h2><div id="verInfo" class="small muted"></div>
+        <div class="card"><h2>프로그램 · 업데이트</h2><div id="verInfo" class="small muted"></div>
+          <p class="sub" style="margin-top:6px">새 버전은 여기서 바로 바꿉니다 — zip 을 받아 다시 설치할 필요가 없습니다. 데이터·설정·엑셀은 그대로입니다.</p>
+          <div class="row"><button class="btn" id="updCheck">새 버전 확인</button>
+            <label class="btn">인터넷이 막혔으면: 설치 zip 파일 넣기<input type="file" id="updFile" accept=".zip" hidden></label></div>
+          <div class="small" id="updOut" style="margin-top:6px"></div>
           <div style="margin-top:8px"><button class="btn" id="logout">로그아웃</button></div></div>
       </div>
     </div>
