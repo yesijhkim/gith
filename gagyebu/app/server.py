@@ -28,6 +28,7 @@ import match as MT  # noqa: E402
 import parsers as P  # noqa: E402
 import store as S  # noqa: E402
 import suggest as SG  # noqa: E402
+import winprobe as WP  # noqa: E402
 
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 MAX_BODY = 40 * 1024 * 1024
@@ -122,13 +123,53 @@ def overview(month=None, year=None):
         basis=s.get("month_basis", "급여"), status=status_json())
 
 
+CAUSE = dict(result=None, running=False)
+_cause_lock = threading.Lock()
+
+
+def recent_save_errors(n=15):
+    p = os.path.join(config.data_dir(), "server.log")
+    try:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            lines = f.readlines()[-3000:]
+    except OSError:
+        return []
+    return [x.rstrip() for x in lines if "저장 못함" in x or "저장 시험" in x][-n:]
+
+
+def find_cause():
+    """저장이 막힌 진짜 원인 찾기 (윈도우). 결과는 CAUSE 와 바탕화면 '가계부_저장원인.txt'"""
+    out = config.output_dir()
+    if not out:
+        return None
+    if not _cause_lock.acquire(blocking=False):
+        return CAUSE["result"]
+    CAUSE["running"] = True
+    try:
+        folder = out if os.path.isdir(out) else os.path.dirname(out)
+        r = WP.diagnose(folder, recent_save_errors())
+        res = {k: r[k] for k in ("제목", "설명", "해결", "확실함", "파일")}
+        res["시각"] = datetime.now().strftime("%Y-%m-%d %H:%M")
+        CAUSE["result"] = res
+        log.info("저장 원인 찾기: %s (%s) — %s / 보고서 %s", res["제목"], res["확실함"], res["설명"], res["파일"])
+        log.info("저장 원인 보고서\n%s", r["보고서"])
+        return res
+    except Exception as e:
+        log.error("저장 원인 찾기 실패: %s\n%s", e, traceback.format_exc())
+        return None
+    finally:
+        CAUSE["running"] = False
+        _cause_lock.release()
+
+
 def status_json():
     try:
         out = config.output_dir()
     except Exception:
         out = ""
     return dict(pending=STORE.pending_reason, last_saved=STORE.last_saved, output_dir=out, version=config.version(),
-                folder_set=bool(out), login=auth.login_enabled())
+                folder_set=bool(out), login=auth.login_enabled(),
+                cause=CAUSE["result"] if STORE.pending_reason else None, cause_running=CAUSE["running"])
 
 
 SUGGEST_KINDS = ("모르는 입금", "모르는 결제", "모르는 출금", "추정 분류")
@@ -462,7 +503,12 @@ class Handler(BaseHTTPRequestHandler):
                 r = STORE.flush()
                 lines.append("✓ 가계부 엑셀을 일계표 폴더에 저장했습니다" if r.get("saved") else f"✗ 아직 저장 대기: {r.get('reason')}")
                 log.info("저장 시험 (%s): %s", out, " | ".join(lines))
-                return self._json(dict(ok=True, lines=lines, saved=r.get("saved")))
+                cause = None
+                if any(x.startswith("✗") for x in lines):
+                    cause = find_cause()
+                return self._json(dict(ok=True, lines=lines, saved=r.get("saved"), cause=cause))
+            if path == "/api/save_cause":
+                return self._json(dict(ok=True, cause=find_cause()))
             if path == "/api/discard_pending":
                 STORE.discard_pending()
                 return self._json({"ok": True})
@@ -627,6 +673,17 @@ def main():
     except (AttributeError, ValueError):
         pass
     no_browser = bool(os.environ.get("GAGYEBU_NO_BROWSER")) or "--no-browser" in sys.argv
+    if "--save-cause" in sys.argv:
+        setup_logging()
+        out = config.output_dir()
+        if not out:
+            print("저장 폴더가 아직 정해지지 않았습니다. 가계부 화면 [설정]에서 일계표 폴더를 먼저 정하세요.")
+            return
+        print("저장 원인을 찾는 중입니다 (1분쯤 걸립니다)…")
+        r = WP.diagnose(out if os.path.isdir(out) else os.path.dirname(out), recent_save_errors())
+        print(r["보고서"])
+        print("보고서 파일:", r["파일"] or "(저장 못 함)")
+        return
     if "--reset-auth" in sys.argv:
         auth.reset_auth()
         print("비밀번호와 OTP를 초기화했습니다. 가계부를 다시 실행하면 처음 설정 화면이 나옵니다. (데이터는 그대로입니다)")
@@ -659,7 +716,10 @@ def main():
             threading.Event().wait(60)
             try:
                 if STORE.pending_reason or os.path.exists(STORE.pending_path()):
-                    STORE.flush()
+                    r = STORE.flush()
+                    # 처음 막혔을 때 한 번 자동으로 원인 찾기 (바탕화면에 보고서)
+                    if not r.get("saved") and r.get("busy") and CAUSE["result"] is None:
+                        find_cause()
             except Exception as e:
                 log.warning("대기 저장 재시도 실패: %s", e)
     threading.Thread(target=retry, daemon=True).start()

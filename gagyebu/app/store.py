@@ -29,6 +29,7 @@ import openpyxl
 
 import analysis as A
 import classify as C
+import winprobe as WP
 import config
 import match as MT
 import parsers as P
@@ -478,6 +479,7 @@ class Store:
 
     def _write(self, st):
         locked, busy, errors = [], [], []
+        real = None   # 윈도우 진짜 오류 번호 (파이썬은 '오류 13'만 알려 줌)
         try:
             d = self.out_dir()
             root = os.path.dirname(d)
@@ -499,6 +501,11 @@ class Store:
                         locked.append(os.path.basename(path))
                     else:
                         busy.append(f"{os.path.basename(path)}({e.step})")
+                        if real is None and WP.IS_WIN:
+                            try:
+                                real = WP.create_probe(d, "save")
+                            except Exception:
+                                real = {}
                 except StoreError as e:
                     errors.append(str(e))
         except StoreError as e:
@@ -510,8 +517,9 @@ class Store:
             if locked:
                 parts.append("엑셀에서 열려 있어 저장하지 못한 파일: " + ", ".join(locked) + " — 엑셀을 닫으면 자동으로 저장됩니다.")
             if busy:
-                parts.append("일계표 폴더에 엑셀을 쓰지 못했습니다(윈도우가 막음): " + ", ".join(busy)
-                             + " — 1분마다 자동으로 다시 시도합니다. 원인은 [설정 → 저장 시험]으로 확인하세요.")
+                code = f" [윈도우 오류 {real['code']}: {real['msg']}]" if real and not real.get("ok") else ""
+                parts.append("일계표 폴더에 엑셀을 쓰지 못했습니다(윈도우가 막음): " + ", ".join(busy) + code
+                             + " — 원인 찾기를 자동으로 하고 바탕화면에 '가계부_저장원인.txt'를 만듭니다([설정 → 저장 시험]으로 바로 볼 수 있음).")
             parts += errors
             local = self._write_local(st) if (busy or errors) and not locked else ""
             if local:

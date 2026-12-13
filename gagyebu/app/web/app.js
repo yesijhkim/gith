@@ -45,7 +45,11 @@ function statusLine(s) {
     (s.pending ? "⚠ 저장 대기" : (s.last_saved ? "저장됨 " + s.last_saved.slice(11, 16) : ""));
   const b = $("globalBanner");
   if (s.pending) {
-    b.innerHTML = `<div class="banner"><span class="icon-warn"></span><span>${esc(s.pending)}</span> <button class="btn sm" id="flushBtn">지금 다시 저장</button></div>`;
+    const c = s.cause;
+    const cz = c ? `<div class="cause"><b>찾은 원인:</b> ${esc(c.제목)} <span class="muted">(확실함: ${esc(c.확실함)})</span><br>${esc(c.설명)}
+      <ol>${(c.해결 || []).map((x) => `<li>${esc(x)}</li>`).join("")}</ol>${c.파일 ? `<span class="muted small">자세한 보고서: ${esc(c.파일)} — 이 파일을 보내 주세요</span>` : ""}</div>`
+      : (s.cause_running ? `<div class="cause muted">원인을 찾는 중입니다… (1분쯤)</div>` : "");
+    b.innerHTML = `<div class="banner"><span class="icon-warn"></span><div><span>${esc(s.pending)}</span>${cz}</div> <button class="btn sm" id="flushBtn">지금 다시 저장</button></div>`;
     $("flushBtn").onclick = async () => { const r = await api("/api/flush", {}); saveMsg(r); refreshAll(); };
   } else if (!s.folder_set) {
     b.innerHTML = `<div class="banner"><span class="icon-warn"></span><span>엑셀을 저장할 일계표 폴더가 정해지지 않았습니다.</span> <button class="btn sm" data-go="settings">설정에서 정하기</button></div>`;
@@ -553,10 +557,13 @@ $("loginToggle").onclick = async () => {
   toast("로그인을 껐습니다"); loadSettings();
 };
 $("saveTest").onclick = async () => {
-  $("saveTest").disabled = true; $("saveTestOut").textContent = "시험하는 중… (최대 20초)";
+  $("saveTest").disabled = true; $("saveTestOut").textContent = "시험하는 중… 막혀 있으면 원인까지 찾습니다 (최대 1~2분)";
   const r = await api("/api/save_test", {});
   $("saveTest").disabled = false;
-  $("saveTestOut").textContent = r.error || (r.lines || []).join("\n");
+  let txt = r.error || (r.lines || []).join("\n");
+  const c = r.cause;
+  if (c) txt += `\n\n【찾은 원인】 ${c.제목} (확실함: ${c.확실함})\n【근거】 ${c.설명}\n【해결 방법】\n` + (c.해결 || []).map((x, i) => `  ${i + 1}. ${x}`).join("\n") + (c.파일 ? `\n\n자세한 보고서: ${c.파일} — 이 파일을 보내 주세요` : "");
+  $("saveTestOut").textContent = txt;
   refreshAll();
 };
 $("dlExcel").onclick = () => { location.href = "/api/download?year=" + ((ST.month || "").slice(0, 4) || new Date().getFullYear()); };

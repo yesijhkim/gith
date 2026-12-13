@@ -927,3 +927,65 @@ def test_http_leaks_have_suggestions(server, env):
     assert json.loads(body)["ok"]
     after = json.loads(req(base + "/api/leaks")[1])["items"]
     assert not any(y["ids"] == x["ids"] and y["종류"] == x["종류"] for y in after)
+
+
+# ───────────────────────── 저장 원인 찾기 (오류 13의 진짜 이유) ─────────────────────────
+import winprobe as WP  # noqa: E402
+
+
+def _evidence(py_code=5, cmd=None, ps=None, root_ok=False, drive="이 PC 디스크", net="", sec=None):
+    bad = dict(ok=False, code=py_code, nt=0xC0000022, msg=WP.err_name(py_code), 폴더="N:\\일계표\\개인 월간표")
+    return dict(folder="N:\\일계표\\개인 월간표", drive=dict(드라이브="N:", 종류=drive, 네트워크경로=net, 파일시스템="NTFS"),
+                probe={"저장 폴더": bad if py_code else dict(ok=True, code=0, nt=0, msg="성공", 폴더="N:\\x"),
+                       "그 위 폴더(일계표)": dict(ok=root_ok, code=0 if root_ok else py_code, nt=0, msg="", 폴더="N:\\일계표")},
+                cmd=cmd or dict(ok=None, msg=""), ps=ps or dict(ok=None, msg=""), security=sec or {})
+
+
+def test_cause_ransomware_protection_event():
+    ev = dict(events=[dict(t="2026-12-12 09:00", id=1123,
+                           msg="제어된 폴더 액세스가 C:\\Users\\a\\AppData\\Local\\Gagyebu\\python\\pythonw.exe 의 변경을 차단했습니다")], cfa=1)
+    title, why, steps, sure = WP.verdict(_evidence(sec=ev))
+    assert "랜섬웨어 방지" in title and sure == "확실" and "1123" in why and any("pythonw" in s for s in steps)
+
+
+def test_cause_only_this_program_blocked_by_drm():
+    sec = dict(cfa=0, events=[], software=["서비스|Fasoo.com|FPService|Fasoo DRM Service", "드라이버|Realtek|rt640|LAN"])
+    title, why, steps, sure = WP.verdict(_evidence(cmd=dict(ok=True), ps=dict(ok=True), sec=sec))
+    assert "문서보안(DRM)" in title and "다른 프로그램(cmd, PowerShell)은" in why and "Fasoo" in why and sure == "높음"
+    assert any("IT" in s for s in steps)
+
+
+def test_cause_only_this_program_cfa_on_without_log():
+    sec = dict(cfa=1, cfa_folders=["C:\\Users\\a\\Documents"], events_err="권한 없음")
+    ev = _evidence(cmd=dict(ok=True), ps=dict(ok=False, msg="x"), sec=sec)
+    ev["folder"] = "C:\\Users\\a\\Documents\\일계표\\개인 월간표"
+    title, *_ = WP.verdict(ev)
+    assert "랜섬웨어 방지" in title
+
+
+def test_cause_nas_share_readonly():
+    title, why, steps, sure = WP.verdict(_evidence(py_code=65, cmd=dict(ok=False, msg="액세스가 거부되었습니다."), ps=dict(ok=False, msg="x"),
+                                                   drive="네트워크 드라이브(NAS·공유 폴더)", net="\\\\NAS\\업무"))
+    assert "쓰기 권한이 없습니다" in title and "\\\\NAS\\업무" in title and sure == "확실"
+    assert any("NAS" in s for s in steps)
+
+
+def test_cause_subfolder_only_and_antivirus_and_ok():
+    title, why, steps, _ = WP.verdict(_evidence(cmd=dict(ok=False), ps=dict(ok=False), root_ok=True))
+    assert "'개인 월간표' 폴더만" in why and any("물려받" in s for s in steps)
+    assert "백신" in WP.verdict(_evidence(py_code=225))[0]
+    assert "막히지 않습니다" in WP.verdict(_evidence(py_code=0))[0]
+
+
+def test_cause_full_run_writes_report(tmp_path, monkeypatch):
+    """윈도우가 아닌 곳에서도 멈추지 않고 보고서를 만듦 (윈도우 전용 조사는 '확인 못 함'으로)"""
+    monkeypatch.setenv("TEMP", str(tmp_path))
+    monkeypatch.setattr(WP, "desktop_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(WP, "powershell", lambda script, timeout=60: (None, "없음"))
+    f = tmp_path / "일계표" / "개인 월간표"
+    f.mkdir(parents=True)
+    r = WP.diagnose(str(f), ["2026-12-12 저장 못함 오류 13"])
+    assert r["제목"] == "지금은 막히지 않습니다" and os.path.exists(r["파일"])
+    text = open(r["파일"], encoding="utf-8-sig").read()
+    assert "【원인】" in text and "저장 못함 오류 13" in text and "cmd.exe" in text
+    assert not [n for n in os.listdir(f) if n.startswith("가계부_원인시험")], "시험 파일은 지움"

@@ -27,6 +27,8 @@ BATS = {
     "program/가계부끄기.bat": "@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0stop.ps1\"\r\npause\r\n",
     "program/가계부켜기.bat": "@echo off\r\nstart \"\" \"%~dp0python\\pythonw.exe\" \"%~dp0app\\server.py\"\r\n",
     "program/진단.bat": "@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0diagnose.ps1\"\r\npause\r\n",
+    "program/저장원인찾기.bat": "@echo off\r\nchcp 65001 >nul\r\n\"%~dp0python\\python.exe\" \"%~dp0app\\server.py\" --save-cause\r\npause\r\n",
+    "저장원인찾기.bat": "@echo off\r\nchcp 65001 >nul\r\n\"%LOCALAPPDATA%\\Gagyebu\\python\\python.exe\" \"%LOCALAPPDATA%\\Gagyebu\\app\\server.py\" --save-cause\r\npause\r\n",
     "program/제거.bat": "@echo off\r\npowershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0uninstall.ps1\"\r\npause\r\n",
 }
 
@@ -58,6 +60,7 @@ GUIDE = """개인 가계부 설치 안내 (버전 {ver})
 - 비밀번호/OTP를 잊음 또는 휴대폰 바꿈: 바탕화면 '가계부 비밀번호 초기화' → 다시 처음 설정 (데이터는 그대로)
 - 화면이 안 열림: 설치 폴더(%LOCALAPPDATA%\\Gagyebu)의 '가계부켜기.bat'
 - 끄기: '가계부끄기.bat' / 지우기: '제거.bat' (엑셀 데이터는 남음)
+- 엑셀 저장이 막힘(오류 13 등): '저장원인찾기.bat' → 원인과 해결 방법이 나오고 바탕화면에 '가계부_저장원인.txt'가 생깁니다. 이 파일을 보내 주세요
 - 실행 오류 창이 뜸: 설치 폴더의 '진단.bat' → 바탕화면 '가계부_진단.txt' 를 보내 주세요
 - 기록: %LOCALAPPDATA%\\Gagyebu\\data\\server.log
 """
