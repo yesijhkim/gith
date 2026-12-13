@@ -372,6 +372,17 @@ function drawLeaks() {
 }
 $("leakFilter").onclick = (e) => { const b = e.target.closest("button"); if (!b) return; ST.leakFilter = b.dataset.v; $("leakFilter").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); drawLeaks(); };
 $("leakKind").onchange = drawLeaks;
+$("leakAckAll").onclick = () => busy($("leakAckAll"), async () => {
+  const pre = await api("/api/leaks_ack_decided", { dry: true });
+  if (pre.error) return toast(pre.error);
+  if (!pre.count) return toast("계정이 정해졌는데 아직 확인 안 된 항목이 없습니다");
+  const list = Object.entries(pre.kinds).map(([k, v]) => `· ${k} ${v}개`).join("\n");
+  if (!confirm(`계정이 이미 정해진 ${pre.count}개 항목을 모두 '확인완료'로 바꿀까요?\n${list}\n\n계정을 모르는 거래와 중복 결제 의심은 그대로 둡니다.\n[전체] 보기에서 [다시 확인 필요로]로 언제든 되돌릴 수 있습니다.`)) return;
+  const r = await api("/api/leaks_ack_decided", {});
+  if (r.error) return toast(r.error);
+  await refreshAll();
+  applied(`${r.count}개 항목을 확인완료로 바꿨습니다`, r);
+});
 $("leakLookup").onclick = async () => {
   const b = $("leakLookup"); b.disabled = true; $("leakLookupMsg").textContent = "웹에서 찾는 중… (가맹점이 많으면 1분쯤 걸립니다)";
   const r = await api("/api/lookup", {});

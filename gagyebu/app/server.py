@@ -444,6 +444,19 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/classify":
                 r = STORE.set_account(d.get("ids") or [], d.get("구분"), (d.get("계정") or "").strip(), d.get("scope", "all"), d.get("memo"))
                 return self._json(dict(ok=True, **r))
+            if path == "/api/leaks_ack_decided":
+                # 새는 돈 점검: 계정이 정해진 항목 모두 '확인완료' (dry=True 면 몇 개인지만)
+                st = STORE.state()
+                xs = A.decided_open_items(st["leaks"], st["txns"])
+                kinds = {}
+                for x in xs:
+                    kinds[x["종류"]] = kinds.get(x["종류"], 0) + 1
+                if d.get("dry") or not xs:
+                    return self._json(dict(ok=True, count=len(xs), kinds=kinds))
+                ids = sorted({i for x in xs for i in x["ids"]})
+                r = STORE.set_status(ids, "확인완료")
+                log.info("새는 돈: 계정 정해진 항목 %d개(거래 %d건) 모두 확인완료", len(xs), len(ids))
+                return self._json(dict(ok=True, count=len(xs), kinds=kinds, **r))
             if path == "/api/status":
                 return self._json(dict(ok=True, **STORE.set_status(d.get("ids") or [], d.get("status") or "")))
             if path == "/api/lookup":

@@ -1159,3 +1159,17 @@ def test_card_nodetail_gone_after_user_decides(env):
     # [다시 확인 필요로] 누르면 다시 목록에 뜸
     st.set_status(x["ids"], "다시확인")
     assert any(y["ids"] == x["ids"] and not y["확인완료"] for y in st.state()["leaks"])
+
+
+def test_ack_all_decided_leaks(env):
+    """[계정 정해진 것 모두 확인]: 계정이 정해진 항목만 확인완료, 계정 모르는 것·중복 결제 의심은 남김"""
+    st = load_all(env)
+    s = st.state()
+    xs = A.decided_open_items(s["leaks"], s["txns"])
+    assert xs and all(x["종류"] not in A.ACK_SKIP_KINDS for x in xs)
+    unknown_before = [x for x in s["leaks"] if x["종류"].startswith("모르는") and not x["확인완료"]]
+    st.set_status(sorted({i for x in xs for i in x["ids"]}), "확인완료")
+    s = st.state()
+    assert not A.decided_open_items(s["leaks"], s["txns"])
+    unknown_after = [x for x in s["leaks"] if x["종류"].startswith("모르는") and not x["확인완료"]]
+    assert len(unknown_after) == len(unknown_before) > 0   # 계정 모르는 거래는 그대로 남음

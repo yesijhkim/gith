@@ -440,6 +440,24 @@ def leaks(txns, subs=None, settings=None):
     return items
 
 
+# 계정이 이미 정해졌으면 '확인됨'으로 한 번에 바꿀 수 있는 항목. 계정을 모르는 거래(확인필요)와
+# 실제로 돈이 두 번 나갔을 수 있는 중복 결제 의심은 빼고 남김
+ACK_SKIP_KINDS = ("중복 결제 의심",)
+
+
+def decided_open_items(items, txns):
+    """아직 확인 안 된 항목 중, 들어 있는 거래의 계정이 모두 정해진 것"""
+    by_id = {t["ID"]: t for t in txns}
+    out = []
+    for x in items:
+        if x["확인완료"] or x["종류"] in ACK_SKIP_KINDS:
+            continue
+        ts = [by_id[i] for i in x["ids"] if i in by_id]
+        if ts and all(t["구분"] != GU_CHECK and (t.get("계정") or t["구분"]) not in ("", "미분류") for t in ts):
+            out.append(x)
+    return out
+
+
 def year_rows(months_txns, year):
     """연간요약 행: 1~12월"""
     rows = []
