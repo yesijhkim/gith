@@ -138,7 +138,7 @@ a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .modal { background: var(--surface); border-radius: 14px; padding: 18px; width: min(520px, 100%); max-height: 90vh; overflow: auto; }
 .modal h3 { margin: 0 0 10px; }
 .modal .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
-.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--surface); padding: 10px 16px; border-radius: 10px; z-index: 60; max-width: 90vw; }
+.toast { white-space: pre-line; position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--surface); padding: 10px 16px; border-radius: 10px; z-index: 60; max-width: 90vw; }
 .pill-group { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .pill-group button { border: 0; background: var(--surface); padding: 5px 10px; cursor: pointer; font-size: 13px; }
 .pill-group button.on { background: var(--surface-2); font-weight: 700; }
@@ -158,3 +158,7 @@ ol.steps { padding-left: 20px; } ol.steps li { margin: 6px 0; }
 
 .banner .cause { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 13px; }
 .banner .cause ol { margin: 4px 0 4px 18px; padding: 0; }
+
+/* 방금 바꾼 줄 잠깐 강조 */
+@keyframes flashrow { from { background: #ffe58a; } to { background: transparent; } }
+tr.flash td { animation: flashrow 2.5s ease-out; }

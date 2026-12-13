@@ -28,6 +28,13 @@ function saveMsg(r) {
     ST.lastSaveReason = r.reason;
   } else if (r.saved) ST.lastSaveReason = "";
 }
+// 저장 결과 알림: 화면(가계부)에는 바로 적용됨 + 엑셀 파일 상태를 따로 말함
+function applied(what, r) {
+  if (r && r.saved === false) {
+    const same = ST.lastSaveReason === r.reason; ST.lastSaveReason = r.reason;
+    toast(`✓ ${what} (화면에 바로 적용·이 PC에 보관됨)\n엑셀 파일은 아직: ${same ? "위 알림줄과 같은 이유로 대기 중" : r.reason}`, same ? 4000 : 8000);
+  } else { if (r && r.saved) ST.lastSaveReason = ""; toast(`✓ ${what} — 엑셀에도 저장했습니다`, 3500); }
+}
 function showStoreError(j) {
   const b = $("globalBanner");
   let h = `<div class="banner"><span class="icon-warn"></span><span>${esc(j.error)}</span>`;
@@ -165,7 +172,8 @@ async function loadMonth() {
 }
 async function loadHomeData() { const ov = await api("/api/overview" + (ST.month ? "?month=" + ST.month : "")); ST.ov = ov; if (!ov.empty) ST.month = ov.month; }
 function rowTr(t, cols, cls) {
-  return `<tr class="click ${cls || ""}" data-id="${t.id}">` + cols.map((c) => c).join("") + "</tr>";
+  const fl = ST.flash && ST.flash.has(t.id) ? " flash" : "";
+  return `<tr class="click ${cls || ""}${fl}" data-id="${t.id}" title="눌러서(더블클릭도 됨) 계정 바꾸기">` + cols.map((c) => c).join("") + "</tr>";
 }
 function drawMonth() {
   const rows = ST.monthRows || [];
@@ -198,6 +206,7 @@ function drawMonth() {
   h += `<div class="card"><details><summary class="sec-title" style="margin-top:0;cursor:pointer">⑤ 합계에서 뺀 거래 ${exc.length}건 — 주식 투입·회수, 내 계좌끼리 이체, 카드대금 (수입도 지출도 아님)</summary><table class="t"><tr><th>날짜</th><th>구분</th><th>계정</th><th>내용</th><th class="num">출금</th><th class="num">입금</th><th>이유</th></tr>` +
     exc.map((t) => rowTr(t, [`<td>${t.일시.slice(5, 10)}</td>`, `<td>${esc(t.구분)}</td>`, `<td>${esc(t.계정)}</td>`, `<td>${esc(t.내용)}</td>`, `<td class="num">${t.출금 ? won(t.출금) : ""}</td>`, `<td class="num">${t.입금 ? won(t.입금) : ""}</td>`, `<td class="small">${esc(fundNote(t) || t.근거)}</td>`], "excl")).join("") + "</table></details></div>";
   $("monthBody").innerHTML = h;
+  if (ST.flash) { const f0 = $("monthBody").querySelector("tr.flash"); if (f0) f0.scrollIntoView({ block: "center" }); setTimeout(() => { ST.flash = null; }, 100); }
   const c = $("clrF"); if (c) c.onclick = () => { ST.acctFilter = null; drawMonth(); };
   $("monthBody").querySelectorAll("tr[data-acct]").forEach((tr) => tr.onclick = () => { ST.acctFilter = tr.dataset.acct; drawMonth(); });
   $("monthBody").querySelectorAll("tr[data-id]").forEach((tr) => tr.onclick = () => {
@@ -218,16 +227,33 @@ $("nextM2").onclick = () => { stepMonth(1); loadMonth(); };
 
 /* ───────── 계정 정하기 ───────── */
 async function meta() { if (!ST.meta) { ST.meta = await api("/api/meta"); $("acctList").innerHTML = ST.meta.accounts.map((a) => `<option value="${esc(a)}">`).join(""); } return ST.meta; }
-function openModal(tplId) {
+// 창은 한 번에 하나만. 더블클릭 = 클릭 두 번이라, 막지 않으면 같은 창이 두 개 겹쳐 열리고
+// 위 창을 저장해도 밑에 옛 값 창이 남아 다시 저장하면 되돌아가 버림 (v1.1.10에서 고침)
+let DLG_BUSY = false;
+function modalOpen() { return DLG_BUSY || !!document.querySelector(".modal-bg"); }
+function openModal(tplId, okSel) {
+  document.querySelectorAll(".modal-bg").forEach((n) => n.remove());
   const node = document.importNode($(tplId).content, true).firstElementChild; document.body.appendChild(node);
   node.querySelectorAll("[data-close]").forEach((b) => b.onclick = () => node.remove());
   node.addEventListener("click", (e) => { if (e.target === node) node.remove(); });
+  node.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") node.remove();
+    if (e.key === "Enter" && okSel && e.target.tagName === "INPUT" && !e.isComposing) { e.preventDefault(); node.querySelector(okSel).click(); }
+  });
   return node;
 }
+// 저장 단추: 누르는 동안 막아서 두 번 저장되지 않게
+async function busy(btn, fn) {
+  if (btn.disabled) return;
+  const old = btn.textContent; btn.disabled = true; btn.textContent = "저장 중…";
+  try { return await fn(); } finally { btn.disabled = false; btn.textContent = old; }
+}
 async function classifyDialog(ts, after, sugg) {
-  if (!ts.length) return;
-  const m = await meta(); const t = ts[0];
-  const node = openModal("tplClassify");
+  if (!ts.length || !ts[0] || modalOpen()) return;
+  DLG_BUSY = true;
+  let m; try { m = await meta(); } finally { DLG_BUSY = false; }
+  const t = ts[0];
+  const node = openModal("tplClassify", "#cOk");
   if (sugg && sugg.length) {
     node.querySelector("#cSug").innerHTML = `<label class="f">이것 아닌가요? (누르면 아래 칸에 채워짐)</label><div class="sug">` +
       sugg.map((g, k) => `<button class="chip" data-k="${k}">${esc(g.계정)}<small>${esc(g.이유)}</small></button>`).join("") + "</div>";
@@ -252,14 +278,19 @@ async function classifyDialog(ts, after, sugg) {
       if (r.ok) { node.remove(); toast("지웠습니다"); saveMsg(r); await refreshAll(); if (after) after(); } else toast(r.error);
     };
   }
-  node.querySelector("#cOk").onclick = async () => {
+  const okBtn = node.querySelector("#cOk");
+  okBtn.onclick = () => busy(okBtn, async () => {
     const acct = node.querySelector("#cAcct").value.trim();
     if (!acct && !["본인이체", "카드대금", "투자", "투자회수"].includes(gu.value)) { toast("계정을 넣어 주세요"); return; }
-    const scope = node.querySelector("input[name=cScope]:checked").value;
+    const sc = node.querySelector("input[name=cScope]:checked");
+    const scope = sc ? sc.value : "all";
     const r = await api("/api/classify", { ids: ts.map((x) => x.id), 구분: gu.value, 계정: acct || gu.value, scope, memo: node.querySelector("#cMemo").value });
-    if (r.ok) { node.remove(); toast(scope === "all" ? "저장했습니다 — 같은 이름의 거래도 모두 바뀌고 계정사전에 기록했습니다" : "이 거래만 바꿨습니다"); saveMsg(r); ST.meta = null; await refreshAll(); if (after) after(); }
-    else toast(r.error || "저장하지 못했습니다");
-  };
+    if (r.ok) {
+      node.remove(); ST.flash = new Set(ts.map((x) => x.id)); ST.meta = null;
+      await refreshAll(); if (after) after();
+      applied(scope === "all" ? `'${acct || gu.value}'(으)로 바꿨습니다 — 같은 이름의 거래도 모두, 다음부터 자동` : `이 거래만 '${acct || gu.value}'(으)로 바꿨습니다`, r);
+    } else toast(r.error || "저장하지 못했습니다");
+  });
 }
 async function refreshAll() {
   const active = (document.querySelector("#tabs button.on") || {}).dataset?.tab || "home";
@@ -270,7 +301,10 @@ async function refreshAll() {
 
 /* ───────── 직접 입력 ───────── */
 async function manualDialog(src) {
-  const m = await meta(); const node = openModal("tplManual");
+  if (modalOpen()) return;
+  DLG_BUSY = true;
+  let m; try { m = await meta(); } finally { DLG_BUSY = false; }
+  const node = openModal("tplManual", "#mOk");
   const ms = node.querySelector("#mSrc");
   ms.innerHTML += (m.wallets || []).map((w) => `<option value="${esc(w)}">${esc(w)} 충전금으로 낸 것 (페이 사용내역)</option>`).join("");
   if (typeof src === "string") ms.value = src;
@@ -278,12 +312,13 @@ async function manualDialog(src) {
   node.querySelector("#mGu").innerHTML = m.gus.filter((g) => g !== "확인필요").map((g) => `<option>${g}</option>`).join("");
   node.querySelector("#mGu").value = "지출";
   node.querySelector("#mDir").onchange = (e) => node.querySelector("#mGu").value = e.target.value === "입금" ? "수입" : "지출";
-  node.querySelector("#mOk").onclick = async () => {
+  const mOk = node.querySelector("#mOk");
+  mOk.onclick = () => busy(mOk, async () => {
     const r = await api("/api/manual", { date: node.querySelector("#mDate").value, direction: node.querySelector("#mDir").value, desc: node.querySelector("#mDesc").value,
       amount: node.querySelector("#mAmt").value, 구분: node.querySelector("#mGu").value, 계정: node.querySelector("#mAcct").value, memo: node.querySelector("#mMemo").value,
       source: ms.value });
-    if (r.ok) { node.remove(); toast("넣었습니다"); saveMsg(r); refreshAll(); } else toast(r.error);
-  };
+    if (r.ok) { node.remove(); await refreshAll(); applied("넣었습니다", r); } else toast(r.error);
+  });
 }
 $("manualBtn").onclick = () => manualDialog(); $("manualBtn2").onclick = () => manualDialog();
 
@@ -319,12 +354,14 @@ function drawLeaks() {
   $("leakList").querySelectorAll(".leak").forEach((d) => {
     const x = ST.leaks[+d.dataset.i];
     d.querySelectorAll("[data-act]").forEach((b) => b.onclick = async () => {
+      if (b.disabled) return;
       const a = b.dataset.act;
+      if (a !== "cls") { d.querySelectorAll("[data-act]").forEach((o) => o.disabled = true); }
       if (a === "cls") return classifyDialog(x.rows, loadLeaks, x.추천);
       if (a === "sug") {
         const g = x.추천[+b.dataset.k];
         const r = await api("/api/classify", { ids: x.ids, 구분: g.구분, 계정: g.계정, scope: "all" });
-        if (r.error) return toast(r.error);
+        if (r.error) { d.querySelectorAll("[data-act]").forEach((o) => o.disabled = false); return toast(r.error); }
         toast(`'${x.제목}' → ${g.계정} (같은 곳 모두, 다음부터 자동)`); saveMsg(r); ST.meta = null;
       }
       if (a === "okguess") { const t = x.rows[0]; const r = await api("/api/classify", { ids: [t.id], 구분: t.구분, 계정: t.계정, scope: "all" }); saveMsg(r); }
@@ -485,19 +522,34 @@ function drawDict() {
     `<datalist id="srcList"><option value="전체"><option value="계좌"><option value="카드"><option value="우리은행"><option value="카카오뱅크"><option value="현대카드"></datalist>`;
   $("dictTable").querySelectorAll("tr[data-i]").forEach((tr) => {
     const i = +tr.dataset.i;
-    tr.querySelectorAll("[data-k]").forEach((inp) => inp.oninput = inp.onchange = () => { ST.dict[i][inp.dataset.k] = inp.value; dirty(); });
-    tr.querySelector("[data-del]").onclick = () => { ST.dict.splice(i, 1); dirty(); drawDict(); };
-    tr.querySelectorAll("[data-mv]").forEach((b) => b.onclick = () => { const j = i + +b.dataset.mv; if (j < 0 || j >= ST.dict.length) return; [ST.dict[i], ST.dict[j]] = [ST.dict[j], ST.dict[i]]; dirty(); drawDict(); });
+    tr.querySelectorAll("[data-k]").forEach((inp) => {
+      inp.oninput = () => { ST.dict[i][inp.dataset.k] = inp.value; dirty(); };
+      inp.onchange = () => { ST.dict[i][inp.dataset.k] = inp.value; dirty(); dictAutoSave(); };
+      inp.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); inp.blur(); } };
+    });
+    tr.querySelector("[data-del]").onclick = () => { ST.dict.splice(i, 1); dirty(); drawDict(); dictAutoSave(); };
+    tr.querySelectorAll("[data-mv]").forEach((b) => b.onclick = () => { const j = i + +b.dataset.mv; if (j < 0 || j >= ST.dict.length) return; [ST.dict[i], ST.dict[j]] = [ST.dict[j], ST.dict[i]]; dirty(); drawDict(); dictAutoSave(); });
   });
 }
 function dirty() { ST.dictDirty = true; $("dictSave").disabled = false; $("dictMsg").textContent = "저장하지 않은 변경이 있습니다"; }
 $("dictQ").oninput = drawDict;
 $("dictAdd").onclick = () => { ST.dict.unshift({ 키워드: "", 일치: "포함", 출처: "전체", 방향: "전체", 구분: "지출", 계정: "", 등록방법: "직접입력" }); $("dictQ").value = ""; dirty(); drawDict(); };
-$("dictSave").onclick = async () => {
-  const r = await api("/api/dict", { entries: ST.dict });
-  if (r.ok) { ST.dictDirty = false; $("dictSave").disabled = true; $("dictMsg").textContent = "저장했습니다 — 모든 거래를 다시 분류했습니다"; saveMsg(r); ST.ov = null; loadDict(); }
-  else toast(r.error);
-};
+let dictTimer = null, dictSaving = false;
+function dictAutoSave() { clearTimeout(dictTimer); dictTimer = setTimeout(() => dictSaveNow(true), 600); }
+async function dictSaveNow(auto) {
+  if (dictSaving) { dictAutoSave(); return; }
+  const bad = ST.dict.findIndex((e) => !(e.키워드 || "").trim() && e.출처 !== "카드");
+  if (bad >= 0) { $("dictMsg").textContent = `${bad + 1}번 줄 키워드를 넣으면 바로 저장됩니다`; return; }
+  dictSaving = true; $("dictMsg").textContent = "저장 중…";
+  const r = await api("/api/dict", { entries: ST.dict }).finally(() => { dictSaving = false; });
+  if (r.ok) {
+    ST.dictDirty = false; $("dictSave").disabled = true; ST.ov = null; ST.meta = null;
+    $("dictMsg").textContent = (auto ? "바로 저장했습니다" : "저장했습니다") + ` (${new Date().toLocaleTimeString("ko-KR")}) — 모든 거래를 다시 분류했습니다` + (r.saved === false ? " · 엑셀 파일은 대기 중(위 알림줄)" : "");
+    if (r.saved === false && ST.lastSaveReason !== r.reason) saveMsg(r); else if (r.saved) ST.lastSaveReason = "";
+    if (!auto) loadDict();
+  } else { $("dictMsg").textContent = "저장하지 못했습니다: " + (r.error || ""); toast(r.error || "저장하지 못했습니다"); }
+}
+$("dictSave").onclick = () => dictSaveNow(false);
 
 /* ───────── 설정 ───────── */
 async function loadSettings() {
